@@ -6,3 +6,6 @@ ARG PACK
 COPY packs/${PACK}.sh /tmp/pack.sh
 RUN apt-get update && bash -eu /tmp/pack.sh \
     && rm -rf /var/lib/apt/lists/* /tmp/pack.sh
+# Which base this was built on, so the tool can tell when it has gone stale.
+ARG BASE_ID
+LABEL sandbox.base=${BASE_ID}
