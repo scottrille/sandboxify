@@ -94,8 +94,10 @@ use if it is not.
   generated in `.keys/`. Agent forwarding is off.
 - **Settings.** See `vars.sh` above.
 - **Home directory.** A new sandbox's home is seeded from `image/skel/`
-  (`.profile`, `.bashrc`, helper scripts). Edit those files to change the
-  defaults for new sandboxes; existing ones keep their own copies.
+  (`.profile`, `.bashrc`, and Claude Code defaults in `.claude/`: a
+  `settings.json` and the status line script it points to). Edit those files
+  to change the defaults for new sandboxes; existing ones keep their own
+  copies.
 
 ## Tools and optional packs
 
