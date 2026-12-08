@@ -1,0 +1,279 @@
+#!/usr/bin/env bash
+# sandboxify - size-limited, network-restricted Docker sandboxes for Claude Code.
+# Run "./sandboxify help" for usage.
+set -euo pipefail
+
+ROOT=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)
+IMAGE=claude-sandbox:latest
+KEY=$ROOT/.keys/id_ed25519
+LLM_URL=${SANDBOX_LLM_URL:-http://server:1234}
+DEF_SIZE=128M
+DEF_NET=llm
+DEF_MEM=2g
+MIN_BYTES=$((16 * 1024 * 1024))
+RESERVED=" sandboxify image build list ls stop rm cp help "
+
+usage() {
+    cat <<EOF
+Usage:
+  ./sandboxify <name> [options] [-- command]   create (if new), start, and SSH into a sandbox
+  ./sandboxify list                            show all sandboxes
+  ./sandboxify stop <name>                     stop a sandbox (its disk is kept)
+  ./sandboxify rm <name>                       delete a sandbox and its disk
+  ./sandboxify cp <src> <dst>                  copy files; prefix the sandbox side with <name>:
+  ./sandboxify build                           (re)build the image, refreshing Claude Code
+
+Options for <name> (remembered per sandbox; changes apply at the next start):
+  --size <N>      disk size, e.g. 128M, 2G (default $DEF_SIZE). Can be grown later, not shrunk.
+  --net <mode>    llm  = only the LM Studio server is reachable (default)
+                  open = public internet too; private/LAN addresses stay blocked
+  --memory <N>    RAM limit, e.g. 2g (default $DEF_MEM)
+
+Each sandbox is a folder here holding disk.img (its entire home directory).
+The container sees no host files. Two settings are read from your shell:
+  LMSTUDIO_API_KEY   the LM Studio API key
+  SANDBOX_LLM_URL    the LM Studio server (now: $LLM_URL)
+EOF
+}
+
+die() { echo "sandboxify: $*" >&2; exit 1; }
+note() { echo "sandboxify: $*" >&2; }
+
+check_name() {
+    [[ "${1:-}" =~ ^[a-z0-9][a-z0-9_-]{0,39}$ ]] ||
+        die "invalid name '${1:-}' (use lowercase letters, digits, - and _)"
+    [[ "$RESERVED" != *" $1 "* ]] || die "'$1' is a reserved word"
+}
+
+cname() { echo "sandbox-$1"; }
+
+is_running() {
+    [ "$(docker inspect -f '{{.State.Running}}' "$(cname "$1")" 2>/dev/null)" = true ]
+}
+
+need_sandbox() {
+    check_name "${1:-}"
+    [ -f "$ROOT/$1/disk.img" ] || die "no sandbox named '$1'"
+}
+
+to_bytes() {
+    numfmt --from=iec "${1^^}" 2>/dev/null || die "bad size '$1' (examples: 128M, 2G)"
+}
+
+cfg_get() { sed -n "s/^$2=//p" "$ROOT/$1/config" 2>/dev/null | head -n 1; }
+
+cfg_write() {
+    printf 'SIZE=%s\nNET=%s\nMEMORY=%s\n' "$2" "$3" "$4" >"$ROOT/$1/config"
+}
+
+box_user() { docker image inspect -f '{{index .Config.Labels "sandbox.user"}}' "$IMAGE"; }
+
+# Sets SSH_OPTS and SSH_DEST for a running sandbox.
+ssh_setup() {
+    local port
+    port=$(docker port "$(cname "$1")" 2222/tcp 2>/dev/null | head -n 1 | sed 's/.*://')
+    [ -n "$port" ] || die "cannot find the SSH port for '$1'"
+    SSH_OPTS=(-F /dev/null -i "$KEY"
+        -o Port="$port"
+        -o IdentitiesOnly=yes -o IdentityAgent=none -o ForwardAgent=no
+        -o StrictHostKeyChecking=accept-new
+        -o UserKnownHostsFile="$ROOT/$1/known_hosts"
+        -o HostKeyAlias="sandbox-$1"
+        -o LogLevel=ERROR)
+    SSH_DEST="$(box_user)@127.0.0.1"
+}
+
+cmd_build() {
+    # The image uses the repo's copy of ccb.sh. Set SANDBOX_CCB to a file to
+    # replace that copy first.
+    if [ -n "${SANDBOX_CCB:-}" ]; then
+        [ -f "$SANDBOX_CCB" ] || die "cannot find $SANDBOX_CCB"
+        install -D -m 0644 "$SANDBOX_CCB" "$ROOT/image/skel/.local/bin/ccb.sh"
+    fi
+    docker build -t "$IMAGE" \
+        --build-arg USERNAME="$(id -un)" \
+        --build-arg CLAUDE_REFRESH="$(date +%F)" \
+        "$ROOT/image"
+    note "image built; running sandboxes pick it up after: ./sandboxify stop <name>"
+}
+
+start_box() {
+    local name=$1 dir=$ROOT/$1 net mem hostport llm_host llm_port llm_ip
+    net=$(cfg_get "$name" NET)
+    mem=$(cfg_get "$name" MEMORY)
+
+    hostport=${LLM_URL#*://}
+    hostport=${hostport%%/*}
+    llm_host=${hostport%%:*}
+    llm_port=80
+    [[ "$hostport" == *:* ]] && llm_port=${hostport##*:}
+    llm_ip=$(getent ahostsv4 "$llm_host" | awk 'NR == 1 { print $1 }') || true
+    [ -n "$llm_ip" ] ||
+        die "cannot resolve '$llm_host'; set SANDBOX_LLM_URL to your LM Studio server (now: $LLM_URL)"
+    [ -n "${LMSTUDIO_API_KEY:-}" ] ||
+        note "warning: LMSTUDIO_API_KEY is not set here, so the sandbox will have no LM Studio key"
+
+    docker rm -f "$(cname "$name")" >/dev/null 2>&1 || true
+    # The capabilities below are used only by the startup script, which then
+    # drops all of them irreversibly before sshd (and you) run.
+    docker run -d --init \
+        --name "$(cname "$name")" --hostname "$name" \
+        --read-only \
+        --tmpfs /tmp:rw,nosuid,nodev,size=256m,mode=1777 \
+        --tmpfs /run:rw,nosuid,nodev,size=4m,mode=755 \
+        --cap-drop ALL \
+        --cap-add SYS_ADMIN --cap-add NET_ADMIN --cap-add NET_RAW --cap-add MKNOD \
+        --cap-add SETUID --cap-add SETGID --cap-add SETPCAP --cap-add DAC_OVERRIDE \
+        --security-opt no-new-privileges \
+        --device-cgroup-rule 'b 7:* rwm' --device-cgroup-rule 'c 10:237 rwm' \
+        --memory "$mem" --pids-limit 512 \
+        --sysctl net.ipv6.conf.all.disable_ipv6=1 \
+        --mount "type=bind,src=$dir,dst=/state" \
+        --add-host "$llm_host:$llm_ip" \
+        -p 127.0.0.1::2222 \
+        -e LMSTUDIO_API_KEY \
+        -e SANDBOX_NET="$net" \
+        -e SANDBOX_LLM="$llm_ip:$llm_port" \
+        -e SANDBOX_LLM_URL="$LLM_URL" \
+        -e SANDBOX_PUBKEY="$(cat "$KEY.pub")" \
+        "$IMAGE" >/dev/null
+
+    local i
+    for i in $(seq 1 40); do
+        if ! is_running "$name"; then
+            docker logs --tail 20 "$(cname "$name")" >&2 || true
+            die "'$name' failed to start (log above)"
+        fi
+        if ssh_setup "$name" 2>/dev/null &&
+            ssh "${SSH_OPTS[@]}" -o BatchMode=yes -o ConnectTimeout=2 "$SSH_DEST" true 2>/dev/null; then
+            return 0
+        fi
+        sleep 0.5
+    done
+    docker logs --tail 20 "$(cname "$name")" >&2 || true
+    die "'$name' started but SSH did not come up (log above)"
+}
+
+cmd_up() {
+    local name=$1 opt_size="" opt_net="" opt_mem="" dir size net mem cur new
+    shift
+    local -a remote=()
+    while [ $# -gt 0 ]; do
+        case "$1" in
+        --size) opt_size=${2:?--size needs a value}; shift 2 ;;
+        --net) opt_net=${2:?--net needs a value}; shift 2 ;;
+        --memory) opt_mem=${2:?--memory needs a value}; shift 2 ;;
+        --) shift; remote=("$@"); break ;;
+        *) die "unknown option '$1' (see ./sandboxify help)" ;;
+        esac
+    done
+    check_name "$name"
+    case "$opt_net" in "" | llm | open) ;; *) die "--net must be 'llm' or 'open'" ;; esac
+    dir=$ROOT/$name
+
+    docker image inspect "$IMAGE" >/dev/null 2>&1 || cmd_build
+    if [ ! -f "$KEY" ]; then
+        mkdir -p -m 700 "$ROOT/.keys"
+        ssh-keygen -q -t ed25519 -N '' -C sandbox-client -f "$KEY"
+    fi
+
+    if [ ! -d "$dir" ]; then
+        size=${opt_size:-$DEF_SIZE}
+        new=$(to_bytes "$size")
+        [ "$new" -ge "$MIN_BYTES" ] || die "--size must be at least 16M"
+        mkdir "$dir"
+        truncate -s "$new" "$dir/disk.img"
+        chmod 600 "$dir/disk.img"
+        cfg_write "$name" "$size" "${opt_net:-$DEF_NET}" "${opt_mem:-$DEF_MEM}"
+        note "created '$name' ($size disk, network: ${opt_net:-$DEF_NET})"
+    else
+        [ -f "$dir/disk.img" ] || die "'$dir' exists but is not a sandbox"
+        size=$(cfg_get "$name" SIZE)
+        net=$(cfg_get "$name" NET)
+        mem=$(cfg_get "$name" MEMORY)
+        if [ -n "$opt_size" ]; then
+            cur=$(stat -c %s "$dir/disk.img")
+            new=$(to_bytes "$opt_size")
+            [ "$new" -ge "$cur" ] || die "a disk can be grown but not shrunk (currently $size)"
+            if [ "$new" -gt "$cur" ]; then
+                is_running "$name" && die "stop '$name' before resizing: ./sandboxify stop $name"
+                truncate -s "$new" "$dir/disk.img"
+                size=$opt_size
+                note "disk grown to $size"
+            fi
+        fi
+        if is_running "$name" && { [ "${opt_net:-$net}" != "$net" ] || [ "${opt_mem:-$mem}" != "$mem" ]; }; then
+            note "'$name' is running; new settings apply after: ./sandboxify stop $name"
+        fi
+        cfg_write "$name" "${size:-$DEF_SIZE}" "${opt_net:-${net:-$DEF_NET}}" "${opt_mem:-${mem:-$DEF_MEM}}"
+    fi
+
+    is_running "$name" || start_box "$name"
+    ssh_setup "$name"
+    if [ ${#remote[@]} -gt 0 ]; then
+        exec ssh "${SSH_OPTS[@]}" "$SSH_DEST" -- "${remote[@]}"
+    fi
+    exec ssh "${SSH_OPTS[@]}" -t "$SSH_DEST"
+}
+
+cmd_list() {
+    local img name state
+    printf '%-20s %-8s %-7s %-8s %-5s %s\n' NAME STATE SIZE ON-DISK NET MEMORY
+    for img in "$ROOT"/*/disk.img; do
+        [ -f "$img" ] || continue
+        name=$(basename "$(dirname "$img")")
+        state=stopped
+        is_running "$name" && state=running
+        printf '%-20s %-8s %-7s %-8s %-5s %s\n' "$name" "$state" \
+            "$(cfg_get "$name" SIZE)" "$(du -h "$img" | cut -f1)" \
+            "$(cfg_get "$name" NET)" "$(cfg_get "$name" MEMORY)"
+    done
+}
+
+cmd_stop() {
+    need_sandbox "${1:-}"
+    docker stop -t 5 "$(cname "$1")" >/dev/null 2>&1 || true
+    docker rm -f "$(cname "$1")" >/dev/null 2>&1 || true
+    note "stopped '$1' (disk kept in $ROOT/$1)"
+}
+
+cmd_rm() {
+    need_sandbox "${1:-}"
+    local answer
+    read -r -p "Delete sandbox '$1' and everything on its disk? Type the name to confirm: " answer
+    [ "$answer" = "$1" ] || die "not deleted"
+    docker rm -f "$(cname "$1")" >/dev/null 2>&1 || true
+    rm -f "$ROOT/$1/disk.img" "$ROOT/$1/config" "$ROOT/$1/known_hosts"
+    rmdir "$ROOT/$1" || note "left $ROOT/$1 in place: it holds files this tool did not create"
+    note "deleted '$1'"
+}
+
+cmd_cp() {
+    [ $# -eq 2 ] || die "usage: ./sandboxify cp <src> <dst>   (one side as <name>:<path>)"
+    local name="" arg
+    local -a args=()
+    for arg in "$@"; do
+        if [[ "$arg" =~ ^([a-z0-9][a-z0-9_-]*):(.*)$ ]] && [ -f "$ROOT/${BASH_REMATCH[1]}/disk.img" ]; then
+            [ -z "$name" ] || die "only one side can be a sandbox"
+            name=${BASH_REMATCH[1]}
+            is_running "$name" || die "'$name' is not running; start it with: ./sandboxify $name"
+            ssh_setup "$name"
+            args+=("$SSH_DEST:${BASH_REMATCH[2]}")
+        else
+            args+=("$arg")
+        fi
+    done
+    [ -n "$name" ] || die "one side must be <name>:<path>"
+    scp -r "${SSH_OPTS[@]}" "${args[@]}"
+}
+
+command -v docker >/dev/null || die "docker is not installed or not on PATH"
+case "${1:-help}" in
+help | -h | --help) usage ;;
+build) cmd_build ;;
+list | ls) cmd_list ;;
+stop) cmd_stop "${2:-}" ;;
+rm) cmd_rm "${2:-}" ;;
+cp) shift; cmd_cp "$@" ;;
+*) cmd_up "$@" ;;
+esac
