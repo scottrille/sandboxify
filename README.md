@@ -68,6 +68,15 @@ Claude Code at a local model or back at its defaults.
   or this repo. They are passed from the host environment at start and written
   to `~/.sandbox/env`.
 
+## Included tools
+
+Claude Code, Python 3 with `venv`, git, curl and jq, plus tools for inspecting
+binaries: binutils (`objdump`, `readelf`, `strings`, `nm`), `xxd`, `hexdump`,
+`hexedit`, and Wine for running 32- and 64-bit Windows programs.
+
+Wine creates `~/.wine` on first use, which takes about 1.3G. A sandbox that
+uses Wine needs `--size 2G` or more; the 128M default is far too small.
+
 ## Adding tools
 
 There is no root or `apt` inside a sandbox. Add packages to
