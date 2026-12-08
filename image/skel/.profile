@@ -44,13 +44,10 @@ findstr() {
 }
 
 # claude code backend switcher - ccb()
+# Variables from the host's vars.sh (CCB_URL, API keys, ...) are already set
+# here: /etc/profile.d/sandbox.sh sources ~/.sandbox/env.
 
-. ~/.local/bin/ccb.sh
-
-# LM Studio
-# The server address and key are not stored in this file. The sandbox tool
-# writes them to ~/.sandbox/env each time the container starts.
-[ -f ~/.sandbox/env ] && . ~/.sandbox/env
+[ -f ~/.local/bin/ccb.sh ] && . ~/.local/bin/ccb.sh
 
 # friendly aliases
 alias dir='ls -la'

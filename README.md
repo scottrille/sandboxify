@@ -1,25 +1,49 @@
 # sandboxify
 
-Disposable Docker sandboxes for running Claude Code against a local LLM
-(LM Studio) with a small blast radius.
+Disposable Docker sandboxes for running a coding agent with a small blast
+radius. Claude Code is installed in every sandbox.
 
 Each sandbox is a container whose only persistent storage is one fixed-size
-disk image. It sees no host files, runs without privileges, and by default can
-reach nothing on the network except the LM Studio server.
+disk image. It sees no host files and none of your environment, runs without
+privileges, and by default can reach nothing on the network except the hosts
+you list.
 
 ## Requirements
 
-- Linux or WSL2 with Docker, `ssh`, `jq` and `curl`
-- An LM Studio server
+- Linux or WSL2 with Docker and `ssh`
 
-Two settings are read from your shell:
+## Settings: `vars.sh`
 
-| Variable | Meaning |
-|---|---|
-| `LMSTUDIO_API_KEY` | The LM Studio API key. |
-| `SANDBOX_LLM_URL` | The LM Studio server. Defaults to `http://server:1234`. |
+A sandbox gets nothing from your shell unless you say so in `vars.sh`. Copy
+`vars.sh.example` to `vars.sh` (git ignores it) and edit it. It is a shell
+script that `sandboxify` sources on the host each time a sandbox starts:
 
-Both are passed into each sandbox when it starts.
+- **Every variable it exports is set in the sandbox's login shells.** Use
+  `export NAME=value` for a fixed value, `export NAME` to pass a variable
+  through from your own shell without storing it in the file, or
+  `export NAME=$(command)` to compute it.
+- **`SANDBOX_ALLOW="host:port ..."`** lists the private hosts a sandbox may
+  reach, such as a local model server. `sandboxify` reads this one itself; it
+  is not pushed in. It can also be set in your shell.
+
+For settings that apply to one sandbox, put a second file at
+`<name>/.sandboxify/vars.sh`. It is sourced after the main one, so it can add
+to or replace what that set.
+
+```sh
+# vars.sh
+SANDBOX_ALLOW="server:8080"
+export EDITOR=nano
+export SOME_API_KEY
+```
+
+`./sandboxify vars [<name>]` shows the allowed hosts and the variable names
+(not values) a sandbox would get. Changes apply at the sandbox's next start.
+
+Anything pushed in can be read by whatever runs in the sandbox, so push only
+what the sandbox needs. The values are written over SSH to `~/.sandbox/env`
+at each start. They are not stored in the image, in the container's
+configuration, or on the host.
 
 ## Usage
 
@@ -30,6 +54,7 @@ Both are passed into each sandbox when it starts.
 ./sandboxify rm <name>                       delete a sandbox and its disk
 ./sandboxify cp <src> <dst>                  copy files; sandbox side is <name>:<path>
 ./sandboxify packs                           show the optional packs
+./sandboxify vars [<name>]                   show what vars.sh gives a sandbox
 ./sandboxify build                           (re)build the images
 ```
 
@@ -38,7 +63,7 @@ Options, remembered per sandbox and applied at the next start:
 | Option | Default | Meaning |
 |---|---|---|
 | `--size <N>` | `128M` | Disk size. Can be grown later, not shrunk. |
-| `--net <mode>` | `llm` | `llm`: only the LM Studio server. `open`: public internet too; LAN and private addresses stay blocked. |
+| `--net <mode>` | `closed` | `closed`: only the hosts in `SANDBOX_ALLOW`. `open`: public internet too; other LAN and private addresses stay blocked. |
 | `--memory <N>` | `2g` | RAM limit. |
 | `--with <packs>` | none | Optional tool packs, comma-separated. See below. |
 | `-y`, `--yes` | | Do not ask before creating a sandbox from a folder that has files. |
@@ -51,9 +76,6 @@ into the new sandbox at `~/<name>`. It is a one-time copy: the originals stay
 where they are and nothing syncs back. Use `./sandboxify cp` to bring work
 out. The disk must be big enough for the files; you are told what `--size` to
 use if it is not.
-
-Inside a sandbox, `ccb list`, `ccb switch <model>` and `ccb default` point
-Claude Code at a local model or back at its defaults.
 
 ## How it works
 
@@ -69,9 +91,10 @@ Claude Code at a local model or back at its defaults.
 - **Network.** iptables rules set at startup; see the `--net` modes above.
 - **Access.** SSH on a random port bound to 127.0.0.1, with a key pair
   generated in `.keys/`. Agent forwarding is off.
-- **Settings.** The API key and server address are never stored in the image
-  or this repo. They are passed from the host environment at start and written
-  to `~/.sandbox/env`.
+- **Settings.** See `vars.sh` above.
+- **Home directory.** A new sandbox's home is seeded from `image/skel/`
+  (`.profile`, `.bashrc`, helper scripts). Edit those files to change the
+  defaults for new sandboxes; existing ones keep their own copies.
 
 ## Tools and optional packs
 
@@ -113,6 +136,21 @@ apt-get install -y --no-install-recommends tcpdump nmap
 
 After adding or editing a pack, run `./sandboxify build` to rebuild the images
 in use, then stop and restart the sandboxes that use it.
+
+### The `ccb` helper
+
+`image/skel/.local/bin/ccb.sh` is a small helper for running Claude Code
+against an LM Studio server. Inside a sandbox, `ccb list`, `ccb switch <model>`
+and `ccb default` point Claude Code at a local model or back at its defaults.
+It reads `CCB_URL` and `LMSTUDIO_API_KEY`, which you push in with `vars.sh`:
+
+```sh
+SANDBOX_ALLOW="server:1234"
+export CCB_URL=http://server:1234
+export LMSTUDIO_API_KEY
+```
+
+Ignore it if you use something else.
 
 ## Adding tools
 

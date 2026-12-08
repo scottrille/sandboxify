@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# sandboxify - size-limited, network-restricted Docker sandboxes for Claude Code.
+# sandboxify - size-limited, network-restricted Docker sandboxes for coding agents.
 # Run "./sandboxify help" for usage.
 set -euo pipefail
 
@@ -7,12 +7,11 @@ ROOT=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)
 IMAGE=claude-sandbox:latest
 KEY=$ROOT/.keys/id_ed25519
 SECCOMP=$ROOT/seccomp.json
-LLM_URL=${SANDBOX_LLM_URL:-http://server:1234}
 DEF_SIZE=128M
-DEF_NET=llm
+DEF_NET=closed
 DEF_MEM=2g
 MIN_BYTES=$((16 * 1024 * 1024))
-RESERVED=" sandboxify image build list ls stop rm cp packs help "
+RESERVED=" sandboxify image build list ls stop rm cp packs vars help "
 
 usage() {
     cat <<EOF
@@ -23,12 +22,13 @@ Usage:
   ./sandboxify rm <name>                       delete a sandbox and its disk
   ./sandboxify cp <src> <dst>                  copy files; prefix the sandbox side with <name>:
   ./sandboxify packs                           show the optional packs
+  ./sandboxify vars [<name>]                   show what vars.sh gives a sandbox (names only)
   ./sandboxify build                           (re)build the images, refreshing Claude Code
 
 Options for <name> (remembered per sandbox; changes apply at the next start):
   --size <N>      disk size, e.g. 128M, 2G (default $DEF_SIZE). Can be grown later, not shrunk.
-  --net <mode>    llm  = only the LM Studio server is reachable (default)
-                  open = public internet too; private/LAN addresses stay blocked
+  --net <mode>    closed = only the hosts in SANDBOX_ALLOW are reachable (default)
+                  open   = public internet too; private/LAN addresses stay blocked
   --memory <N>    RAM limit, e.g. 2g (default $DEF_MEM)
   --with <packs>  optional tool packs, comma-separated, e.g. --with bintools,wine
                   ("none" removes them all); see ./sandboxify packs
@@ -37,9 +37,13 @@ Options for <name> (remembered per sandbox; changes apply at the next start):
 Each sandbox is a folder here; .sandboxify/disk.img inside it is the entire home
 directory. If the folder already exists and holds files, they are copied into
 the new sandbox at ~/<name> (the originals stay where they are).
-The container sees no host files. Two settings are read from your shell:
-  LMSTUDIO_API_KEY   the LM Studio API key
-  SANDBOX_LLM_URL    the LM Studio server (now: $LLM_URL)
+The container sees no host files and none of your environment.
+
+vars.sh (next to this script, and optionally <name>/.sandboxify/vars.sh for one
+sandbox) is a shell script sourced here each time a sandbox starts:
+  - every variable it exports is set in the sandbox's login shells
+  - SANDBOX_ALLOW="host:port ..." lists the private hosts the sandbox may reach
+See vars.sh.example.
 EOF
 }
 
@@ -74,6 +78,72 @@ cfg_get() { sed -n "s/^$2=//p" "$(meta "$1")/config" 2>/dev/null | head -n 1; }
 
 cfg_write() {
     printf 'SIZE=%s\nNET=%s\nMEMORY=%s\nPACKS=%s\n' "$2" "$3" "$4" "$5" >"$(meta "$1")/config"
+}
+
+# Older sandboxes call the default network mode "llm".
+net_of() {
+    local n
+    n=$(cfg_get "$1" NET)
+    [ "$n" != llm ] || n=closed
+    echo "${n:-$DEF_NET}"
+}
+
+# Sources vars.sh, then the sandbox's own vars.sh, the way a start does.
+# Prints the SANDBOX_ALLOW they leave behind on the first line, then one
+# "export NAME=value" line for each variable they export.
+collect_vars() (
+    _files=("$ROOT/vars.sh")
+    [ -z "${1:-}" ] || _files+=("$(meta "$1")/vars.sh")
+    _names=()
+    # Records the names that are exported; the host environment stays in
+    # place, so vars.sh can run commands and pass existing variables through.
+    export() {
+        builtin export "$@" || return
+        local a
+        for a in "$@"; do
+            case "$a" in -*) ;; *) _names+=("${a%%=*}") ;; esac
+        done
+    }
+    set +eu
+    for _f in "${_files[@]}"; do
+        [ -f "$_f" ] || continue
+        . "$_f" >&2 || { echo "sandboxify: $_f failed" >&2; exit 1; }
+    done
+    unset -f export
+    printf '%s\n' "${SANDBOX_ALLOW:-}"
+    _seen=" "
+    for _n in "${_names[@]}"; do
+        [[ "$_n" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] && [[ "$_seen" != *" $_n "* ]] || continue
+        _seen+="$_n "
+        if [ -z "${!_n+x}" ]; then
+            echo "sandboxify: warning: vars.sh exports $_n, but it has no value here" >&2
+            continue
+        fi
+        printf 'export %s=%q\n' "$_n" "${!_n}"
+    done
+)
+
+# "http://host:1234/v1, 10.0.0.5:80" -> "host:1234 10.0.0.5:80"
+norm_allow() {
+    local a out=""
+    for a in ${1//,/ }; do
+        a=${a#*://}
+        a=${a%%/*}
+        [[ "$a" =~ ^[A-Za-z0-9._-]+:[0-9]{1,5}$ ]] ||
+            die "bad SANDBOX_ALLOW entry '$a' (use host:port)"
+        out=${out:+$out }$a
+    done
+    echo "$out"
+}
+
+cmd_vars() {
+    local out allow
+    [ -z "${1:-}" ] || need_sandbox "$1"
+    out=$(collect_vars "${1:-}") || exit 1
+    allow=$(norm_allow "${out%%$'\n'*}") || exit 1
+    echo "allowed hosts: ${allow:-none}"
+    echo "variables:"
+    [[ "$out" != *$'\n'* ]] || sed -n 's/^export \([A-Za-z_][A-Za-z0-9_]*\)=.*/  \1/p' <<<"${out#*$'\n'}"
 }
 
 # Packs are optional sets of tools, one script each in image/packs/. A sandbox
@@ -136,12 +206,6 @@ ssh_setup() {
 }
 
 cmd_build() {
-    # The image uses the repo's copy of ccb.sh. Set SANDBOX_CCB to a file to
-    # replace that copy first.
-    if [ -n "${SANDBOX_CCB:-}" ]; then
-        [ -f "$SANDBOX_CCB" ] || die "cannot find $SANDBOX_CCB"
-        install -D -m 0644 "$SANDBOX_CCB" "$ROOT/image/skel/.local/bin/ccb.sh"
-    fi
     docker build -t "$IMAGE" \
         --build-arg USERNAME="$(id -un)" \
         --build-arg CLAUDE_REFRESH="$(date +%F)" \
@@ -158,22 +222,23 @@ cmd_build() {
 }
 
 start_box() {
-    local name=$1 net mem packs hostport llm_host llm_port llm_ip
-    net=$(cfg_get "$name" NET)
+    local name=$1 net mem packs out envtext="" allow a host ip allow_ips=""
+    local -a hosts=()
+    net=$(net_of "$name")
     mem=$(cfg_get "$name" MEMORY)
     packs=$(cfg_get "$name" PACKS)
     ensure_image "$packs"
 
-    hostport=${LLM_URL#*://}
-    hostport=${hostport%%/*}
-    llm_host=${hostport%%:*}
-    llm_port=80
-    [[ "$hostport" == *:* ]] && llm_port=${hostport##*:}
-    llm_ip=$(getent ahostsv4 "$llm_host" | awk 'NR == 1 { print $1 }') || true
-    [ -n "$llm_ip" ] ||
-        die "cannot resolve '$llm_host'; set SANDBOX_LLM_URL to your LM Studio server (now: $LLM_URL)"
-    [ -n "${LMSTUDIO_API_KEY:-}" ] ||
-        note "warning: LMSTUDIO_API_KEY is not set here, so the sandbox will have no LM Studio key"
+    out=$(collect_vars "$name") || exit 1
+    [[ "$out" != *$'\n'* ]] || envtext=${out#*$'\n'}
+    allow=$(norm_allow "${out%%$'\n'*}") || exit 1
+    for a in $allow; do
+        host=${a%:*}
+        ip=$(getent ahostsv4 "$host" | awk 'NR == 1 { print $1 }') || true
+        [ -n "$ip" ] || die "cannot resolve '$host' (from SANDBOX_ALLOW)"
+        [ "$host" = "$ip" ] || hosts+=(--add-host "$host:$ip")
+        allow_ips+="$ip:${a##*:} "
+    done
 
     [ -f "$SECCOMP" ] || die "cannot find $SECCOMP"
     docker rm -f "$(cname "$name")" >/dev/null 2>&1 || true
@@ -197,12 +262,10 @@ start_box() {
         --memory "$mem" --pids-limit 512 \
         --sysctl net.ipv6.conf.all.disable_ipv6=1 \
         --mount "type=bind,src=$(meta "$name"),dst=/state" \
-        --add-host "$llm_host:$llm_ip" \
+        "${hosts[@]}" \
         -p 127.0.0.1::2222 \
-        -e LMSTUDIO_API_KEY \
         -e SANDBOX_NET="$net" \
-        -e SANDBOX_LLM="$llm_ip:$llm_port" \
-        -e SANDBOX_LLM_URL="$LLM_URL" \
+        -e SANDBOX_ALLOW="$allow_ips" \
         -e SANDBOX_PUBKEY="$(cat "$KEY.pub")" \
         "$(image_for "$packs")" >/dev/null
 
@@ -214,6 +277,11 @@ start_box() {
         fi
         if ssh_setup "$name" 2>/dev/null &&
             ssh -n "${SSH_OPTS[@]}" -o BatchMode=yes -o ConnectTimeout=2 "$SSH_DEST" true 2>/dev/null; then
+            # The variables go in over SSH, so they are never part of the
+            # container's configuration or stored on the host.
+            printf '%s\n' "$envtext" |
+                ssh "${SSH_OPTS[@]}" -o BatchMode=yes "$SSH_DEST" 'umask 077; cat > ~/.sandbox/env' ||
+                die "could not write the variables into '$name'"
             return 0
         fi
         sleep 0.5
@@ -261,7 +329,8 @@ cmd_up() {
         esac
     done
     check_name "$name"
-    case "$opt_net" in "" | llm | open) ;; *) die "--net must be 'llm' or 'open'" ;; esac
+    [ "$opt_net" != llm ] || opt_net=closed
+    case "$opt_net" in "" | closed | open) ;; *) die "--net must be 'closed' or 'open'" ;; esac
     dir=$ROOT/$name
     box=$(meta "$name")
     [ ! -L "$dir" ] || die "'$dir' is a symlink; use a real folder"
@@ -300,7 +369,7 @@ cmd_up() {
         note "created '$name' ($size disk, network: ${opt_net:-$DEF_NET}${opt_packs:+, packs: $opt_packs})"
     else
         size=$(cfg_get "$name" SIZE)
-        net=$(cfg_get "$name" NET)
+        net=$(net_of "$name")
         mem=$(cfg_get "$name" MEMORY)
         packs=$(cfg_get "$name" PACKS)
         [ -n "$packs_given" ] || opt_packs=$packs
@@ -332,15 +401,15 @@ cmd_up() {
 
 cmd_list() {
     local img name state
-    printf '%-20s %-8s %-7s %-8s %-5s %-7s %s\n' NAME STATE SIZE ON-DISK NET MEMORY PACKS
+    printf '%-20s %-8s %-7s %-8s %-6s %-7s %s\n' NAME STATE SIZE ON-DISK NET MEMORY PACKS
     for img in "$ROOT"/*/.sandboxify/disk.img; do
         [ -f "$img" ] || continue
         name=$(basename "$(dirname "$(dirname "$img")")")
         state=stopped
         is_running "$name" && state=running
-        printf '%-20s %-8s %-7s %-8s %-5s %-7s %s\n' "$name" "$state" \
+        printf '%-20s %-8s %-7s %-8s %-6s %-7s %s\n' "$name" "$state" \
             "$(cfg_get "$name" SIZE)" "$(du -h "$img" | cut -f1)" \
-            "$(cfg_get "$name" NET)" "$(cfg_get "$name" MEMORY)" "$(cfg_get "$name" PACKS)"
+            "$(net_of "$name")" "$(cfg_get "$name" MEMORY)" "$(cfg_get "$name" PACKS)"
     done
 }
 
@@ -356,6 +425,7 @@ cmd_rm() {
     local answer
     read -r -p "Delete sandbox '$1' and everything on its disk? Type the name to confirm: " answer
     [ "$answer" = "$1" ] || die "not deleted"
+    rm -f "$(meta "$1")/vars.sh"
     forget_box "$1"
     rmdir "$ROOT/$1" 2>/dev/null || note "kept $ROOT/$1: it holds files this tool did not create"
     note "deleted '$1'"
@@ -385,6 +455,7 @@ case "${1:-help}" in
 help | -h | --help) usage ;;
 build) cmd_build ;;
 packs) cmd_packs ;;
+vars) cmd_vars "${2:-}" ;;
 list | ls) cmd_list ;;
 stop) cmd_stop "${2:-}" ;;
 rm) cmd_rm "${2:-}" ;;

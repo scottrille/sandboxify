@@ -1,7 +1,7 @@
 #!/bin/bash
 # Container startup. Runs as root for a few privileged setup steps, then
 # permanently drops every privilege and runs sshd as the unprivileged user.
-# Nothing the user (or Claude Code) starts can get those privileges back.
+# Nothing the user (or an agent) starts can get those privileges back.
 set -euo pipefail
 
 log() { echo "sandbox: $*" >&2; }
@@ -73,19 +73,15 @@ PrintMotd no
 Subsystem sftp internal-sftp
 CONF
 
-# --- 4. LM Studio address and key, sourced by ~/.profile (rewritten on every start) ---
-as_user env K="${LMSTUDIO_API_KEY:-}" URL="${SANDBOX_LLM_URL:-}" F="$STATE/env" bash -c '
-    umask 077
-    : > "$F"
-    [ -z "$URL" ] || printf "export CCB_URL=%q\n" "$URL" >> "$F"
-    [ -z "$K" ] || printf "export LMSTUDIO_API_KEY=%q\n" "$K" >> "$F"'
+# --- 4. Variables from the host's vars.sh ---
+# The host writes ~/.sandbox/env over SSH once sshd is up; login shells source
+# it. Clear the copy left by the previous start.
+as_user sh -c 'umask 077; : > "$1"' sh "$STATE/env"
 
 # --- 5. Network policy ---
-#   llm  : only the LM Studio server is reachable
-#   open : public internet + the LM Studio server; private/LAN ranges are blocked
+#   closed : only the hosts in SANDBOX_ALLOW ("ip:port ...") are reachable
+#   open   : public internet + those hosts; other private/LAN ranges are blocked
 ipt() { iptables -w "$@"; }
-llm_ip=${SANDBOX_LLM%%:*}
-llm_port=${SANDBOX_LLM##*:}
 ipt -P INPUT DROP
 ipt -P FORWARD DROP
 ipt -P OUTPUT DROP
@@ -94,8 +90,10 @@ ipt -A INPUT  -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
 ipt -A INPUT  -p tcp --dport 2222 -j ACCEPT
 ipt -A OUTPUT -o lo -j ACCEPT
 ipt -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
-ipt -A OUTPUT -p tcp -d "$llm_ip" --dport "$llm_port" -j ACCEPT
-case "${SANDBOX_NET:-llm}" in
+for a in ${SANDBOX_ALLOW:-}; do
+    ipt -A OUTPUT -p tcp -d "${a%%:*}" --dport "${a##*:}" -j ACCEPT
+done
+case "${SANDBOX_NET:-closed}" in
 open)
     for ns in $(awk '$1 == "nameserver" && $2 !~ /:/ { print $2 }' /etc/resolv.conf); do
         ipt -A OUTPUT -p udp -d "$ns" --dport 53 -j ACCEPT
@@ -106,7 +104,7 @@ open)
     done
     ipt -A OUTPUT -j ACCEPT
     ;;
-llm)
+closed)
     ipt -A OUTPUT -j REJECT
     ;;
 *)
@@ -115,7 +113,7 @@ llm)
 esac
 
 # --- 6. Drop everything, for good, and serve SSH as the user ---
-log "ready (network: ${SANDBOX_NET:-llm})"
+log "ready (network: ${SANDBOX_NET:-closed})"
 exec setpriv --reuid "$U" --regid "$U" --init-groups \
     --inh-caps=-all --ambient-caps=-all --bounding-set=-all --no-new-privs \
     env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
