@@ -39,7 +39,9 @@ fi
 # discard: space freed inside the sandbox is given back to the host file.
 mount -o nosuid,nodev,discard "$dev" "$H"
 losetup -d "$dev"                          # detaches by itself once unmounted
-umount -l /state                           # the host folder is no longer reachable
+# The image file is no longer reachable by path. (An older sandboxify mounts
+# its whole folder at /state instead of just the file.)
+umount -l "$IMG" 2>/dev/null || umount -l /state
 
 # --- 2. Seed the home directory (never overwrites files that already exist) ---
 as_user cp -rn /usr/local/share/sandbox/skel/. "$H"/ 2>/dev/null || true
