@@ -1,0 +1,35 @@
+# vars.sh - what your sandboxes get from this machine.
+#
+# Copy this file to vars.sh (which git ignores) and edit it. sandboxify sources
+# it here, on the host, each time a sandbox starts. For settings that apply to
+# one sandbox only, put a second file at <name>/.sandboxify/vars.sh; it is
+# sourced after this one.
+#
+# Every variable exported with "export" is set in the sandbox's login shells.
+# Anything pushed in can be read by whatever runs in the sandbox.
+
+# A fixed value:
+#export EDITOR=nano
+
+# A variable from your own shell, passed through without storing it here:
+#export SOME_API_KEY
+
+# The output of a command:
+#export GH_TOKEN=$(gh auth token)
+
+# Read by sandboxify itself, not pushed in: the private hosts a sandbox may
+# reach, as host:port. Everything else on your LAN stays blocked.
+#SANDBOX_ALLOW="server:8080"
+
+# Example: Claude Code against a model server on the local network that
+# speaks the Anthropic API. The key comes from your shell, not from this file.
+#SANDBOX_ALLOW="server:8080"
+#export ANTHROPIC_BASE_URL=http://server:8080
+#export ANTHROPIC_AUTH_TOKEN="$SERVER_API_KEY"
+#export ANTHROPIC_MODEL=model-name
+#export ANTHROPIC_DEFAULT_OPUS_MODEL=$ANTHROPIC_MODEL
+#export ANTHROPIC_DEFAULT_SONNET_MODEL=$ANTHROPIC_MODEL
+#export ANTHROPIC_DEFAULT_HAIKU_MODEL=$ANTHROPIC_MODEL
+#export CLAUDE_CODE_SUBAGENT_MODEL=$ANTHROPIC_MODEL
+#export CLAUDE_CODE_MAX_CONTEXT_TOKENS=32768    # the context the model is loaded with
+#export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1

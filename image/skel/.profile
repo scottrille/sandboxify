@@ -43,15 +43,6 @@ findstr() {
     grep -RIn --color=auto "$1" .
 }
 
-# claude code backend switcher - ccb()
-
-. ~/.local/bin/ccb.sh
-
-# LM Studio
-# The server address and key are not stored in this file. The sandbox tool
-# writes them to ~/.sandbox/env each time the container starts.
-[ -f ~/.sandbox/env ] && . ~/.sandbox/env
-
 # friendly aliases
 alias dir='ls -la'
 alias md='mkdir'

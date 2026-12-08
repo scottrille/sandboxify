@@ -1,5 +1,6 @@
 # SSH key pair the tool generates for logging in to sandboxes
 /.keys/
+/vars.sh
 
 # Sandboxes: every top-level folder except the image definition is one
 /*/

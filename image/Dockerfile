@@ -1,4 +1,4 @@
-# Image for ./sandbox containers. Build with: ./sandboxify build
+# Base image for sandboxify containers. Build with: ./sandboxify build
 FROM ubuntu:24.04
 
 ARG USERNAME=dev
@@ -26,7 +26,10 @@ RUN mkdir /tmp/cc && curl -fsSL https://claude.ai/install.sh | HOME=/tmp/cc bash
     && claude --version
 
 # The image is read-only at runtime, so Claude Code cannot update itself there.
-RUN echo 'export DISABLE_AUTOUPDATER=1' > /etc/profile.d/sandbox.sh
+# Login shells also pick up the variables pushed in from the host's vars.sh.
+RUN printf '%s\n' 'export DISABLE_AUTOUPDATER=1' \
+        'if [ -f "$HOME/.sandbox/env" ]; then . "$HOME/.sandbox/env"; fi' \
+        > /etc/profile.d/sandbox.sh
 
 COPY skel/ /usr/local/share/sandbox/skel/
 COPY entrypoint.sh /usr/local/sbin/sandbox-entrypoint
