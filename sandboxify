@@ -11,7 +11,7 @@ DEF_SIZE=128M
 DEF_NET=llm
 DEF_MEM=2g
 MIN_BYTES=$((16 * 1024 * 1024))
-RESERVED=" sandboxify image build list ls stop rm cp help "
+RESERVED=" sandboxify image build list ls stop rm cp packs help "
 
 usage() {
     cat <<EOF
@@ -21,13 +21,16 @@ Usage:
   ./sandboxify stop <name>                     stop a sandbox (its disk is kept)
   ./sandboxify rm <name>                       delete a sandbox and its disk
   ./sandboxify cp <src> <dst>                  copy files; prefix the sandbox side with <name>:
-  ./sandboxify build                           (re)build the image, refreshing Claude Code
+  ./sandboxify packs                           show the optional packs
+  ./sandboxify build                           (re)build the images, refreshing Claude Code
 
 Options for <name> (remembered per sandbox; changes apply at the next start):
   --size <N>      disk size, e.g. 128M, 2G (default $DEF_SIZE). Can be grown later, not shrunk.
   --net <mode>    llm  = only the LM Studio server is reachable (default)
                   open = public internet too; private/LAN addresses stay blocked
   --memory <N>    RAM limit, e.g. 2g (default $DEF_MEM)
+  --with <packs>  optional tool packs, comma-separated, e.g. --with bintools,wine
+                  ("none" removes them all); see ./sandboxify packs
   -y, --yes       do not ask before creating a sandbox from a folder that has files
 
 Each sandbox is a folder here; .sandboxify/disk.img inside it is the entire home
@@ -69,7 +72,49 @@ to_bytes() {
 cfg_get() { sed -n "s/^$2=//p" "$(meta "$1")/config" 2>/dev/null | head -n 1; }
 
 cfg_write() {
-    printf 'SIZE=%s\nNET=%s\nMEMORY=%s\n' "$2" "$3" "$4" >"$(meta "$1")/config"
+    printf 'SIZE=%s\nNET=%s\nMEMORY=%s\nPACKS=%s\n' "$2" "$3" "$4" "$5" >"$(meta "$1")/config"
+}
+
+# Packs are optional sets of tools, one script each in image/packs/. A sandbox
+# that uses packs runs an image with those packs layered on the base image.
+
+# "wine, bintools" -> "bintools,wine" (checked, sorted, no duplicates)
+norm_packs() {
+    local p out=""
+    [ "$1" != none ] || { echo ""; return; }
+    for p in $(tr ',' '\n' <<<"$1" | tr -d ' ' | sort -u); do
+        [[ "$p" =~ ^[a-z0-9]+$ ]] && [ -f "$ROOT/image/packs/$p.sh" ] ||
+            die "unknown pack '$p' (see ./sandboxify packs)"
+        out=${out:+$out,}$p
+    done
+    echo "$out"
+}
+
+image_for() { if [ -n "$1" ]; then echo "${IMAGE%%:*}:with-${1//,/-}"; else echo "$IMAGE"; fi; }
+
+# Build the image for a pack list if it is missing ("force" rebuilds it).
+# Each pack is one layer on top of the previous, so sandboxes share them.
+ensure_image() {
+    local packs=$1 force=${2:-} p prev=$IMAGE tag="" img
+    for p in ${packs//,/ }; do
+        tag=${tag:+$tag,}$p
+        img=$(image_for "$tag")
+        if [ -n "$force" ] || ! docker image inspect "$img" >/dev/null 2>&1; then
+            note "building image with pack '$p' (this can take a few minutes)"
+            docker build -q -t "$img" -f "$ROOT/image/Dockerfile.pack" \
+                --build-arg BASE="$prev" --build-arg PACK="$p" "$ROOT/image" >/dev/null ||
+                die "building pack '$p' failed"
+        fi
+        prev=$img
+    done
+}
+
+cmd_packs() {
+    local f
+    for f in "$ROOT"/image/packs/*.sh; do
+        [ -f "$f" ] || continue
+        printf '%-10s %s\n' "$(basename "$f" .sh)" "$(sed -n 's/^# description: //p' "$f" | head -n 1)"
+    done
 }
 
 box_user() { docker image inspect -f '{{index .Config.Labels "sandbox.user"}}' "$IMAGE"; }
@@ -100,13 +145,23 @@ cmd_build() {
         --build-arg USERNAME="$(id -un)" \
         --build-arg CLAUDE_REFRESH="$(date +%F)" \
         "$ROOT/image"
-    note "image built; running sandboxes pick it up after: ./sandboxify stop <name>"
+    local img packs seen=" "
+    for img in "$ROOT"/*/.sandboxify/disk.img; do
+        [ -f "$img" ] || continue
+        packs=$(cfg_get "$(basename "$(dirname "$(dirname "$img")")")" PACKS)
+        [ -n "$packs" ] && [[ "$seen" != *" $packs "* ]] || continue
+        seen+="$packs "
+        ensure_image "$packs" force
+    done
+    note "images built; running sandboxes pick them up after: ./sandboxify stop <name>"
 }
 
 start_box() {
-    local name=$1 net mem hostport llm_host llm_port llm_ip
+    local name=$1 net mem packs hostport llm_host llm_port llm_ip
     net=$(cfg_get "$name" NET)
     mem=$(cfg_get "$name" MEMORY)
+    packs=$(cfg_get "$name" PACKS)
+    ensure_image "$packs"
 
     hostport=${LLM_URL#*://}
     hostport=${hostport%%/*}
@@ -142,7 +197,7 @@ start_box() {
         -e SANDBOX_LLM="$llm_ip:$llm_port" \
         -e SANDBOX_LLM_URL="$LLM_URL" \
         -e SANDBOX_PUBKEY="$(cat "$KEY.pub")" \
-        "$IMAGE" >/dev/null
+        "$(image_for "$packs")" >/dev/null
 
     local i
     for i in $(seq 1 40); do
@@ -184,7 +239,7 @@ import_files() {
 }
 
 cmd_up() {
-    local name=$1 opt_size="" opt_net="" opt_mem="" dir box size net mem cur new have need answer import="" yes=""
+    local name=$1 opt_size="" opt_net="" opt_mem="" dir box size net mem cur new have need answer import="" yes="" packs opt_packs="" packs_given=""
     shift
     local -a remote=()
     while [ $# -gt 0 ]; do
@@ -192,6 +247,7 @@ cmd_up() {
         --size) opt_size=${2:?--size needs a value}; shift 2 ;;
         --net) opt_net=${2:?--net needs a value}; shift 2 ;;
         --memory) opt_mem=${2:?--memory needs a value}; shift 2 ;;
+        --with) opt_packs=$(norm_packs "${2:?--with needs a value}"); packs_given=1; shift 2 ;;
         -y | --yes) yes=1; shift ;;
         --) shift; remote=("$@"); break ;;
         *) die "unknown option '$1' (see ./sandboxify help)" ;;
@@ -233,12 +289,14 @@ cmd_up() {
         [ -z "$import" ] || : >"$box/import-pending"
         truncate -s "$new" "$box/disk.img"
         chmod 600 "$box/disk.img"
-        cfg_write "$name" "$size" "${opt_net:-$DEF_NET}" "${opt_mem:-$DEF_MEM}"
-        note "created '$name' ($size disk, network: ${opt_net:-$DEF_NET})"
+        cfg_write "$name" "$size" "${opt_net:-$DEF_NET}" "${opt_mem:-$DEF_MEM}" "$opt_packs"
+        note "created '$name' ($size disk, network: ${opt_net:-$DEF_NET}${opt_packs:+, packs: $opt_packs})"
     else
         size=$(cfg_get "$name" SIZE)
         net=$(cfg_get "$name" NET)
         mem=$(cfg_get "$name" MEMORY)
+        packs=$(cfg_get "$name" PACKS)
+        [ -n "$packs_given" ] || opt_packs=$packs
         if [ -n "$opt_size" ]; then
             cur=$(stat -c %s "$box/disk.img")
             new=$(to_bytes "$opt_size")
@@ -250,10 +308,10 @@ cmd_up() {
                 note "disk grown to $size"
             fi
         fi
-        if is_running "$name" && { [ "${opt_net:-$net}" != "$net" ] || [ "${opt_mem:-$mem}" != "$mem" ]; }; then
+        if is_running "$name" && { [ "${opt_net:-$net}" != "$net" ] || [ "${opt_mem:-$mem}" != "$mem" ] || [ "$opt_packs" != "$packs" ]; }; then
             note "'$name' is running; new settings apply after: ./sandboxify stop $name"
         fi
-        cfg_write "$name" "${size:-$DEF_SIZE}" "${opt_net:-${net:-$DEF_NET}}" "${opt_mem:-${mem:-$DEF_MEM}}"
+        cfg_write "$name" "${size:-$DEF_SIZE}" "${opt_net:-${net:-$DEF_NET}}" "${opt_mem:-${mem:-$DEF_MEM}}" "$opt_packs"
     fi
 
     is_running "$name" || start_box "$name"
@@ -267,15 +325,15 @@ cmd_up() {
 
 cmd_list() {
     local img name state
-    printf '%-20s %-8s %-7s %-8s %-5s %s\n' NAME STATE SIZE ON-DISK NET MEMORY
+    printf '%-20s %-8s %-7s %-8s %-5s %-7s %s\n' NAME STATE SIZE ON-DISK NET MEMORY PACKS
     for img in "$ROOT"/*/.sandboxify/disk.img; do
         [ -f "$img" ] || continue
         name=$(basename "$(dirname "$(dirname "$img")")")
         state=stopped
         is_running "$name" && state=running
-        printf '%-20s %-8s %-7s %-8s %-5s %s\n' "$name" "$state" \
+        printf '%-20s %-8s %-7s %-8s %-5s %-7s %s\n' "$name" "$state" \
             "$(cfg_get "$name" SIZE)" "$(du -h "$img" | cut -f1)" \
-            "$(cfg_get "$name" NET)" "$(cfg_get "$name" MEMORY)"
+            "$(cfg_get "$name" NET)" "$(cfg_get "$name" MEMORY)" "$(cfg_get "$name" PACKS)"
     done
 }
 
@@ -319,6 +377,7 @@ command -v docker >/dev/null || die "docker is not installed or not on PATH"
 case "${1:-help}" in
 help | -h | --help) usage ;;
 build) cmd_build ;;
+packs) cmd_packs ;;
 list | ls) cmd_list ;;
 stop) cmd_stop "${2:-}" ;;
 rm) cmd_rm "${2:-}" ;;

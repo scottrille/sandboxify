@@ -9,15 +9,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         python3 python3-venv python-is-python3 bash-completion \
     && rm -rf /var/lib/apt/lists/*
 
-# Binary inspection: binutils (objdump, readelf, strings, nm), hex tools
-# (xxd, hexdump, hexedit), and Wine for running Windows programs. wine32
-# needs the i386 architecture and is what runs 32-bit .exe files.
-RUN dpkg --add-architecture i386 \
-    && apt-get update && apt-get install -y --no-install-recommends \
-        binutils xxd bsdextrautils hexedit \
-        wine wine64 wine32:i386 \
-    && rm -rf /var/lib/apt/lists/*
-
 # One unprivileged user, uid 1000. '*' = no password, but not "locked"
 # (sshd refuses logins to locked accounts).
 RUN (userdel -r ubuntu 2>/dev/null || true) \

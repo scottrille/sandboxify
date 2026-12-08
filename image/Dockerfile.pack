@@ -1,0 +1,8 @@
+# Adds one optional pack on top of another sandbox image.
+# Built by ./sandboxify; see image/packs/ for the packs themselves.
+ARG BASE
+FROM ${BASE}
+ARG PACK
+COPY packs/${PACK}.sh /tmp/pack.sh
+RUN apt-get update && bash -eu /tmp/pack.sh \
+    && rm -rf /var/lib/apt/lists/* /tmp/pack.sh
