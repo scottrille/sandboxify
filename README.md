@@ -60,7 +60,10 @@ Claude Code at a local model or back at its defaults.
   all the state there is, and it survives stops and image rebuilds.
 - **Privileges.** The startup script (`image/entrypoint.sh`) runs as root just
   long enough to mount the disk and set the firewall, then irreversibly drops
-  every capability and runs `sshd` as an unprivileged user.
+  every capability and runs `sshd` as an unprivileged user. `seccomp.json` is
+  Docker's default syscall filter with the extras that `SYS_ADMIN` would
+  otherwise unlock (user namespaces, `bpf`, `perf_event_open`, `setns`) removed,
+  keeping only `mount` and `umount` for the startup script.
 - **Network.** iptables rules set at startup; see the `--net` modes above.
 - **Access.** SSH on a random port bound to 127.0.0.1, with a key pair
   generated in `.keys/`. Agent forwarding is off.

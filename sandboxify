@@ -6,6 +6,7 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)
 IMAGE=claude-sandbox:latest
 KEY=$ROOT/.keys/id_ed25519
+SECCOMP=$ROOT/seccomp.json
 LLM_URL=${SANDBOX_LLM_URL:-http://server:1234}
 DEF_SIZE=128M
 DEF_NET=llm
@@ -119,9 +120,14 @@ start_box() {
     [ -n "${LMSTUDIO_API_KEY:-}" ] ||
         note "warning: LMSTUDIO_API_KEY is not set here, so the sandbox will have no LM Studio key"
 
+    [ -f "$SECCOMP" ] || die "cannot find $SECCOMP"
     docker rm -f "$(cname "$name")" >/dev/null 2>&1 || true
     # The capabilities below are used only by the startup script, which then
     # drops all of them irreversibly before sshd (and you) run.
+    # Docker's default seccomp filter opens up when a container is given
+    # SYS_ADMIN (user namespaces, bpf, perf, ...), and that would stay open for
+    # the sandbox user. seccomp.json is that default with the SYS_ADMIN extras
+    # cut down to mount and umount, which is all the startup script needs.
     docker run -d --init \
         --name "$(cname "$name")" --hostname "$name" \
         --read-only \
@@ -131,6 +137,7 @@ start_box() {
         --cap-add SYS_ADMIN --cap-add NET_ADMIN --cap-add NET_RAW --cap-add MKNOD \
         --cap-add SETUID --cap-add SETGID --cap-add SETPCAP --cap-add DAC_OVERRIDE \
         --security-opt no-new-privileges \
+        --security-opt seccomp="$SECCOMP" \
         --device-cgroup-rule 'b 7:* rwm' --device-cgroup-rule 'c 10:237 rwm' \
         --memory "$mem" --pids-limit 512 \
         --sysctl net.ipv6.conf.all.disable_ipv6=1 \
