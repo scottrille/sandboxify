@@ -39,13 +39,23 @@ Options, remembered per sandbox and applied at the next start:
 | `--size <N>` | `128M` | Disk size. Can be grown later, not shrunk. |
 | `--net <mode>` | `llm` | `llm`: only the LM Studio server. `open`: public internet too; LAN and private addresses stay blocked. |
 | `--memory <N>` | `2g` | RAM limit. |
+| `-y`, `--yes` | | Do not ask before creating a sandbox from a folder that has files. |
+
+### Starting from an existing folder
+
+If `<name>` is already a folder here with files in it, `./sandboxify <name>`
+says so, asks for confirmation (skip with `--yes`), and copies those files
+into the new sandbox at `~/<name>`. It is a one-time copy: the originals stay
+where they are and nothing syncs back. Use `./sandboxify cp` to bring work
+out. The disk must be big enough for the files; you are told what `--size` to
+use if it is not.
 
 Inside a sandbox, `ccb list`, `ccb switch <model>` and `ccb default` point
 Claude Code at a local model or back at its defaults.
 
 ## How it works
 
-- **Storage.** `<name>/disk.img` is an ext4 image mounted as the home
+- **Storage.** `<name>/.sandboxify/disk.img` is an ext4 image mounted as the home
   directory. The rest of the container is read-only, so the home directory is
   all the state there is, and it survives stops and image rebuilds.
 - **Privileges.** The startup script (`image/entrypoint.sh`) runs as root just
