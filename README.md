@@ -31,10 +31,11 @@ For settings that apply to one sandbox, put a second file at
 to or replace what that set.
 
 ```sh
-# vars.sh
+# vars.sh: Claude Code against a model server on the local network
 SANDBOX_ALLOW="server:8080"
-export EDITOR=nano
-export SOME_API_KEY
+export ANTHROPIC_BASE_URL=http://server:8080
+export ANTHROPIC_AUTH_TOKEN="$SERVER_API_KEY"   # from your shell, not stored here
+export ANTHROPIC_MODEL=model-name
 ```
 
 `./sandboxify vars [<name>]` shows the allowed hosts and the variable names
@@ -136,21 +137,6 @@ apt-get install -y --no-install-recommends tcpdump nmap
 
 After adding or editing a pack, run `./sandboxify build` to rebuild the images
 in use, then stop and restart the sandboxes that use it.
-
-### The `ccb` helper
-
-`image/skel/.local/bin/ccb.sh` is a small helper for running Claude Code
-against an LM Studio server. Inside a sandbox, `ccb list`, `ccb switch <model>`
-and `ccb default` point Claude Code at a local model or back at its defaults.
-It reads `CCB_URL` and `LMSTUDIO_API_KEY`, which you push in with `vars.sh`:
-
-```sh
-SANDBOX_ALLOW="server:1234"
-export CCB_URL=http://server:1234
-export LMSTUDIO_API_KEY
-```
-
-Ignore it if you use something else.
 
 ## Adding tools
 

@@ -43,12 +43,6 @@ findstr() {
     grep -RIn --color=auto "$1" .
 }
 
-# claude code backend switcher - ccb()
-# Variables from the host's vars.sh (CCB_URL, API keys, ...) are already set
-# here: /etc/profile.d/sandbox.sh sources ~/.sandbox/env.
-
-[ -f ~/.local/bin/ccb.sh ] && . ~/.local/bin/ccb.sh
-
 # friendly aliases
 alias dir='ls -la'
 alias md='mkdir'
