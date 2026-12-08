@@ -29,7 +29,8 @@ Both are passed into each sandbox when it starts.
 ./sandboxify stop <name>                     stop a sandbox (its disk is kept)
 ./sandboxify rm <name>                       delete a sandbox and its disk
 ./sandboxify cp <src> <dst>                  copy files; sandbox side is <name>:<path>
-./sandboxify build                           (re)build the image
+./sandboxify packs                           show the optional packs
+./sandboxify build                           (re)build the images
 ```
 
 Options, remembered per sandbox and applied at the next start:
@@ -39,6 +40,7 @@ Options, remembered per sandbox and applied at the next start:
 | `--size <N>` | `128M` | Disk size. Can be grown later, not shrunk. |
 | `--net <mode>` | `llm` | `llm`: only the LM Studio server. `open`: public internet too; LAN and private addresses stay blocked. |
 | `--memory <N>` | `2g` | RAM limit. |
+| `--with <packs>` | none | Optional tool packs, comma-separated. See below. |
 | `-y`, `--yes` | | Do not ask before creating a sandbox from a folder that has files. |
 
 ### Starting from an existing folder
@@ -71,8 +73,50 @@ Claude Code at a local model or back at its defaults.
   or this repo. They are passed from the host environment at start and written
   to `~/.sandbox/env`.
 
+## Tools and optional packs
+
+Every sandbox has Claude Code, Python 3 with `venv`, git, curl and jq.
+
+Anything bigger or more specialised is an optional pack, chosen per sandbox:
+
+```
+./sandboxify packs                             show the packs
+./sandboxify <name> --with bintools,wine       create or change a sandbox with packs
+./sandboxify <name> --with none                remove its packs
+```
+
+| Pack | Contents |
+|---|---|
+| `bintools` | binutils (`objdump`, `readelf`, `strings`, `nm`), `xxd`, `hexdump`, `hexedit` |
+| `wine` | Wine 9 for 32- and 64-bit Windows console programs. Adds about 2G to the image. |
+
+The choice is remembered. Changing it on an existing sandbox takes effect at
+its next start, and the home directory is untouched.
+
+Wine creates `~/.wine` on first use, which takes about 1.3G, so a sandbox that
+uses it needs `--size 2G` or more.
+
+A sandbox with packs runs an image with one extra layer per pack on top of the
+base image. That image is built the first time it is needed and shared by
+every sandbox with the same packs.
+
+### Writing a pack
+
+A pack is a shell script, `image/packs/<name>.sh`, run as root when the image
+is built. Names use lowercase letters and digits only. A
+`# description: ...` comment is what `./sandboxify packs` shows. For example:
+
+```sh
+# description: network inspection tools
+apt-get install -y --no-install-recommends tcpdump nmap
+```
+
+After adding or editing a pack, run `./sandboxify build` to rebuild the images
+in use, then stop and restart the sandboxes that use it.
+
 ## Adding tools
 
-There is no root or `apt` inside a sandbox. Add packages to
-`image/Dockerfile`, run `./sandboxify build`, then `./sandboxify stop <name>`
-and reconnect. The home directory is untouched.
+There is no root or `apt` inside a sandbox. To add a tool, put it in a pack
+(see above), or in `image/Dockerfile` if every sandbox should have it. Then run
+`./sandboxify build`, `./sandboxify stop <name>`, and reconnect. The home
+directory is untouched.
