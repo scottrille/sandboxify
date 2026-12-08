@@ -151,7 +151,7 @@ start_box() {
             die "'$name' failed to start (log above)"
         fi
         if ssh_setup "$name" 2>/dev/null &&
-            ssh "${SSH_OPTS[@]}" -o BatchMode=yes -o ConnectTimeout=2 "$SSH_DEST" true 2>/dev/null; then
+            ssh -n "${SSH_OPTS[@]}" -o BatchMode=yes -o ConnectTimeout=2 "$SSH_DEST" true 2>/dev/null; then
             return 0
         fi
         sleep 0.5
