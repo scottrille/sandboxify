@@ -1,0 +1,65 @@
+# sandboxify
+
+Disposable Docker sandboxes for running Claude Code against a local LLM
+(LM Studio) with a small blast radius.
+
+Each sandbox is a container whose only persistent storage is one fixed-size
+disk image. It sees no host files, runs without privileges, and by default can
+reach nothing on the network except the LM Studio server.
+
+## Requirements
+
+- Linux or WSL2 with Docker, `ssh`, `jq` and `curl`
+- An LM Studio server
+
+Two settings are read from your shell:
+
+| Variable | Meaning |
+|---|---|
+| `LMSTUDIO_API_KEY` | The LM Studio API key. |
+| `SANDBOX_LLM_URL` | The LM Studio server. Defaults to `http://server:1234`. |
+
+Both are passed into each sandbox when it starts.
+
+## Usage
+
+```
+./sandboxify <name> [options] [-- command]   create (if new), start, and SSH in
+./sandboxify list                            show all sandboxes
+./sandboxify stop <name>                     stop a sandbox (its disk is kept)
+./sandboxify rm <name>                       delete a sandbox and its disk
+./sandboxify cp <src> <dst>                  copy files; sandbox side is <name>:<path>
+./sandboxify build                           (re)build the image
+```
+
+Options, remembered per sandbox and applied at the next start:
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--size <N>` | `128M` | Disk size. Can be grown later, not shrunk. |
+| `--net <mode>` | `llm` | `llm`: only the LM Studio server. `open`: public internet too; LAN and private addresses stay blocked. |
+| `--memory <N>` | `2g` | RAM limit. |
+
+Inside a sandbox, `ccb list`, `ccb switch <model>` and `ccb default` point
+Claude Code at a local model or back at its defaults.
+
+## How it works
+
+- **Storage.** `<name>/disk.img` is an ext4 image mounted as the home
+  directory. The rest of the container is read-only, so the home directory is
+  all the state there is, and it survives stops and image rebuilds.
+- **Privileges.** The startup script (`image/entrypoint.sh`) runs as root just
+  long enough to mount the disk and set the firewall, then irreversibly drops
+  every capability and runs `sshd` as an unprivileged user.
+- **Network.** iptables rules set at startup; see the `--net` modes above.
+- **Access.** SSH on a random port bound to 127.0.0.1, with a key pair
+  generated in `.keys/`. Agent forwarding is off.
+- **Settings.** The API key and server address are never stored in the image
+  or this repo. They are passed from the host environment at start and written
+  to `~/.sandbox/env`.
+
+## Adding tools
+
+There is no root or `apt` inside a sandbox. Add packages to
+`image/Dockerfile`, run `./sandboxify build`, then `./sandboxify stop <name>`
+and reconnect. The home directory is untouched.
