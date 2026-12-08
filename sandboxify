@@ -245,6 +245,9 @@ start_box() {
     done
 
     [ -f "$SECCOMP" ] || die "cannot find $SECCOMP"
+    # Only the disk image goes into the container. The rest of the sandbox's
+    # folder (its config, and a vars.sh that is run here) stays out of reach
+    # even of the root startup script.
     docker rm -f "$(cname "$name")" >/dev/null 2>&1 || true
     # The capabilities below are used only by the startup script, which then
     # drops all of them irreversibly before sshd (and you) run.
@@ -265,7 +268,7 @@ start_box() {
         --device-cgroup-rule 'b 7:* rwm' --device-cgroup-rule 'c 10:237 rwm' \
         --memory "$mem" --pids-limit 512 \
         --sysctl net.ipv6.conf.all.disable_ipv6=1 \
-        --mount "type=bind,src=$(meta "$name"),dst=/state" \
+        --mount "type=bind,src=$(meta "$name")/disk.img,dst=/state/disk.img" \
         "${hosts[@]}" \
         -p 127.0.0.1::2222 \
         -e SANDBOX_NET="$net" \
