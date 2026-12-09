@@ -114,7 +114,9 @@ Anything bigger or more specialised is an optional pack, chosen per sandbox:
 | Pack | Contents |
 |---|---|
 | `bintools` | binutils (`objdump`, `readelf`, `strings`, `nm`), `xxd`, `hexdump`, `hexedit` |
+| `disasm` | Disassemblers for 16-, 32- and 64-bit x86: `ndisasm` and radare2 (`r2`, `rasm2`, `rabin2`). Adds about 55M to the image. |
 | `display` | A virtual screen for graphical programs (Xvfb), with screenshots and `xdotool`. Adds about 380M to the image. |
+| `node` | Node.js 26 (LTS) with `npm` and `npx`. `npm install -g` installs into `~/.npm-global`. Adds about 300M to the image. |
 | `wine` | Wine 9 for 16-, 32- and 64-bit Windows programs. Console programs work on their own; graphical ones need `display` too. Adds about 2G to the image. |
 
 The choice is remembered. Changing it on an existing sandbox takes effect at
