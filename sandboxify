@@ -31,7 +31,8 @@ Options for <name> (remembered per sandbox; changes apply at the next start):
                   open   = public internet too; private/LAN addresses stay blocked
   --memory <N>    RAM limit, e.g. 2g (default $DEF_MEM)
   --with <packs>  optional tool packs, comma-separated, e.g. --with bintools,wine
-                  ("none" removes them all); see ./sandboxify packs
+                  ("none" removes them all); see ./sandboxify packs.
+                  For tools only this sandbox needs, write <name>/.sandboxify/pack.sh
   -y, --yes       do not ask before creating a sandbox from a folder that has files
 
 Each sandbox is a folder here; .sandboxify/disk.img inside it is the entire home
@@ -184,6 +185,34 @@ ensure_image() {
     done
 }
 
+# A sandbox can also have a pack of its own: <name>/.sandboxify/pack.sh, the
+# same kind of script, kept out of the repo. It is one more layer on top of
+# the sandbox's other packs, in an image only that sandbox uses.
+own_image() { echo "${IMAGE%%:*}:box-$1"; }
+
+# Prints the image a sandbox runs, after building whatever is missing or stale.
+box_image() {
+    local name=$1 packs=$2 base own script want tmp rc=0
+    ensure_image "$packs"
+    base=$(image_for "$packs")
+    script=$(meta "$name")/pack.sh
+    [ -f "$script" ] || { echo "$base"; return; }
+    own=$(own_image "$name")
+    want="$(docker image inspect -f '{{.Id}}' "$base") $(sha256sum <"$script" | cut -c1-16)"
+    if [ "$(docker image inspect -f '{{index .Config.Labels "sandbox.base"}}' "$own" 2>/dev/null)" != "$want" ]; then
+        note "building image with the sandbox's own pack.sh (this can take a few minutes)"
+        # Only the script goes to Docker, not the rest of the sandbox's folder.
+        tmp=$(mktemp -d)
+        mkdir "$tmp/packs"
+        cp "$script" "$tmp/packs/own.sh"
+        docker build -q -t "$own" -f "$ROOT/image/Dockerfile.pack" \
+            --build-arg BASE="$base" --build-arg PACK=own --build-arg BASE_ID="$want" "$tmp" >/dev/null || rc=$?
+        rm -rf "$tmp"
+        [ "$rc" -eq 0 ] || die "building $script failed"
+    fi
+    echo "$own"
+}
+
 cmd_packs() {
     local f
     for f in "$ROOT"/image/packs/*.sh; do
@@ -226,12 +255,12 @@ cmd_build() {
 }
 
 start_box() {
-    local name=$1 net mem packs out envtext="" allow a host ip allow_ips=""
+    local name=$1 net mem packs img out envtext="" allow a host ip allow_ips=""
     local -a hosts=()
     net=$(net_of "$name")
     mem=$(cfg_get "$name" MEMORY)
     packs=$(cfg_get "$name" PACKS)
-    ensure_image "$packs"
+    img=$(box_image "$name" "$packs") || exit 1
 
     out=$(collect_vars "$name") || exit 1
     [[ "$out" != *$'\n'* ]] || envtext=${out#*$'\n'}
@@ -274,7 +303,7 @@ start_box() {
         -e SANDBOX_NET="$net" \
         -e SANDBOX_ALLOW="$allow_ips" \
         -e SANDBOX_PUBKEY="$(cat "$KEY.pub")" \
-        "$(image_for "$packs")" >/dev/null
+        "$img" >/dev/null
 
     local i
     for i in $(seq 1 40); do
@@ -407,16 +436,18 @@ cmd_up() {
 }
 
 cmd_list() {
-    local img name state
+    local img name state packs
     printf '%-20s %-8s %-7s %-8s %-6s %-7s %s\n' NAME STATE SIZE ON-DISK NET MEMORY PACKS
     for img in "$ROOT"/*/.sandboxify/disk.img; do
         [ -f "$img" ] || continue
         name=$(basename "$(dirname "$(dirname "$img")")")
         state=stopped
         is_running "$name" && state=running
+        packs=$(cfg_get "$name" PACKS)
+        [ ! -f "$(meta "$name")/pack.sh" ] || packs=${packs:+$packs,}pack.sh
         printf '%-20s %-8s %-7s %-8s %-6s %-7s %s\n' "$name" "$state" \
             "$(cfg_get "$name" SIZE)" "$(du -h "$img" | cut -f1)" \
-            "$(net_of "$name")" "$(cfg_get "$name" MEMORY)" "$(cfg_get "$name" PACKS)"
+            "$(net_of "$name")" "$(cfg_get "$name" MEMORY)" "$packs"
     done
 }
 
@@ -432,7 +463,8 @@ cmd_rm() {
     local answer
     read -r -p "Delete sandbox '$1' and everything on its disk? Type the name to confirm: " answer
     [ "$answer" = "$1" ] || die "not deleted"
-    rm -f "$(meta "$1")/vars.sh"
+    rm -f "$(meta "$1")/vars.sh" "$(meta "$1")/pack.sh"
+    docker rmi "$(own_image "$1")" >/dev/null 2>&1 || true
     forget_box "$1"
     rmdir "$ROOT/$1" 2>/dev/null || note "kept $ROOT/$1: it holds files this tool did not create"
     note "deleted '$1'"

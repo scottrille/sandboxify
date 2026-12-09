@@ -156,6 +156,22 @@ apt-get install -y --no-install-recommends tcpdump nmap
 After editing a pack, stop and restart the sandboxes that use it. Their image
 is rebuilt at that start.
 
+### A pack for one sandbox
+
+For tools only one sandbox needs, write the same kind of script at
+`<name>/.sandboxify/pack.sh`. It is not part of this repo. It runs as root on
+top of the sandbox's other packs, in an image only that sandbox uses, so it
+can rely on what those packs install:
+
+```sh
+# <name>/.sandboxify/pack.sh, for a sandbox that uses the node pack
+npm install -g typescript@5
+```
+
+Stop and restart the sandbox after writing or editing the file; the image is
+built at that start. `./sandboxify list` shows `pack.sh` in the PACKS column,
+and deleting the file removes the tools at the next start.
+
 ## Adding tools
 
 There is no root or `apt` inside a sandbox. To add a tool, put it in a pack
