@@ -166,18 +166,18 @@ image_for() { if [ -n "$1" ]; then echo "${IMAGE%%:*}:with-${1//,/-}"; else echo
 # Build the image for a pack list if it is missing ("force" rebuilds it).
 # Each pack is one layer on top of the previous, so sandboxes share them.
 ensure_image() {
-    local packs=$1 force=${2:-} p prev=$IMAGE tag="" img base_id
+    local packs=$1 force=${2:-} p prev=$IMAGE tag="" img want
     for p in ${packs//,/ }; do
         tag=${tag:+$tag,}$p
         img=$(image_for "$tag")
-        # A pack image records the image it was built on. If that image has
-        # been rebuilt since, the pack image is stale and is rebuilt too.
-        base_id=$(docker image inspect -f '{{.Id}}' "$prev")
+        # A pack image records what it was built from: the image underneath
+        # and the pack script. If either has changed since, it is rebuilt.
+        want="$(docker image inspect -f '{{.Id}}' "$prev") $(sha256sum <"$ROOT/image/packs/$p.sh" | cut -c1-16)"
         if [ -n "$force" ] ||
-            [ "$(docker image inspect -f '{{index .Config.Labels "sandbox.base"}}' "$img" 2>/dev/null)" != "$base_id" ]; then
+            [ "$(docker image inspect -f '{{index .Config.Labels "sandbox.base"}}' "$img" 2>/dev/null)" != "$want" ]; then
             note "building image with pack '$p' (this can take a few minutes)"
             docker build -q -t "$img" -f "$ROOT/image/Dockerfile.pack" \
-                --build-arg BASE="$prev" --build-arg PACK="$p" --build-arg BASE_ID="$base_id" "$ROOT/image" >/dev/null ||
+                --build-arg BASE="$prev" --build-arg PACK="$p" --build-arg BASE_ID="$want" "$ROOT/image" >/dev/null ||
                 die "building pack '$p' failed"
         fi
         prev=$img

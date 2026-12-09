@@ -114,13 +114,27 @@ Anything bigger or more specialised is an optional pack, chosen per sandbox:
 | Pack | Contents |
 |---|---|
 | `bintools` | binutils (`objdump`, `readelf`, `strings`, `nm`), `xxd`, `hexdump`, `hexedit` |
-| `wine` | Wine 9 for 32- and 64-bit Windows console programs. Adds about 2G to the image. |
+| `display` | A virtual screen for graphical programs (Xvfb), with screenshots and `xdotool`. Adds about 380M to the image. |
+| `wine` | Wine 9 for 16-, 32- and 64-bit Windows programs. Console programs work on their own; graphical ones need `display` too. Adds about 2G to the image. |
 
 The choice is remembered. Changing it on an existing sandbox takes effect at
 its next start, and the home directory is untouched.
 
 Wine creates `~/.wine` on first use, which takes about 1.3G, so a sandbox that
 uses it needs `--size 2G` or more.
+
+A sandbox has no monitor. With the `display` pack, graphical programs draw on
+a virtual screen that exists only in memory, and `vdisplay` drives it:
+
+```
+vdisplay run wine program.exe     start the screen if needed and run a program on it
+vdisplay shot                     save a picture of the screen to /tmp/screen.png
+xdotool mousemove 200 150 click 1 click, type or press keys
+vdisplay help                     the rest
+```
+
+An agent uses the screen by taking a shot, opening the PNG, acting with
+`xdotool` and taking another shot. That needs a model that accepts images.
 
 A sandbox with packs runs an image with one extra layer per pack on top of the
 base image. That image is built the first time it is needed and shared by
@@ -137,8 +151,8 @@ is built. Names use lowercase letters and digits only. A
 apt-get install -y --no-install-recommends tcpdump nmap
 ```
 
-After adding or editing a pack, run `./sandboxify build` to rebuild the images
-in use, then stop and restart the sandboxes that use it.
+After editing a pack, stop and restart the sandboxes that use it. Their image
+is rebuilt at that start.
 
 ## Adding tools
 
