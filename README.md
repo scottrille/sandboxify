@@ -178,3 +178,8 @@ There is no root or `apt` inside a sandbox. To add a tool, put it in a pack
 (see above), or in `image/Dockerfile` if every sandbox should have it. Then run
 `./sandboxify build`, `./sandboxify stop <name>`, and reconnect. The home
 directory is untouched.
+
+## License
+
+MIT; see `LICENSE`. `seccomp.json` is derived from the Moby project's default
+seccomp profile and remains under the Apache License 2.0; see `NOTICE`.
