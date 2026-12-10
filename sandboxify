@@ -464,8 +464,12 @@ cmd_rm() {
     read -r -p "Delete sandbox '$1' and everything on its disk? Type the name to confirm: " answer
     [ "$answer" = "$1" ] || die "not deleted"
     rm -f "$(meta "$1")/vars.sh" "$(meta "$1")/pack.sh"
-    docker rmi "$(own_image "$1")" >/dev/null 2>&1 || true
     forget_box "$1"
+    # After the container is gone: Docker will not remove an image in use.
+    if docker image inspect "$(own_image "$1")" >/dev/null 2>&1; then
+        docker rmi "$(own_image "$1")" >/dev/null ||
+            note "warning: could not remove the image $(own_image "$1")"
+    fi
     rmdir "$ROOT/$1" 2>/dev/null || note "kept $ROOT/$1: it holds files this tool did not create"
     note "deleted '$1'"
 }
