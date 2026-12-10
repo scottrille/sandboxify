@@ -1,0 +1,25 @@
+sandboxify
+Copyright (c) 2026 Scott Cottrille
+
+sandboxify is licensed under the MIT License (see LICENSE), except for the
+file described below.
+
+seccomp.json
+------------
+seccomp.json is a modified copy of the default seccomp profile from the Moby
+project (https://github.com/moby/profiles, seccomp/default.json), which is
+licensed under the Apache License, Version 2.0. A copy of that license is in
+Apache-2.0.txt.
+
+    Docker
+    Copyright 2012-2017 Docker, Inc.
+
+    This product includes software developed at Docker, Inc.
+    (https://www.docker.com).
+
+Changes made to the original file:
+
+  - The rule that allows extra system calls to a container holding
+    CAP_SYS_ADMIN was reduced to mount, umount and umount2.
+  - The rules that restrict clone and return ENOSYS for clone3 no longer
+    depend on the container lacking CAP_SYS_ADMIN; they always apply.
