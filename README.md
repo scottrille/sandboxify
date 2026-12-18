@@ -114,6 +114,7 @@ Anything bigger or more specialised is an optional pack, chosen per sandbox:
 | Pack | Contents |
 |---|---|
 | `bintools` | binutils (`objdump`, `readelf`, `strings`, `nm`), `xxd`, `hexdump`, `hexedit` |
+| `debug` | C compiler and debuggers: `gcc`, `make`, `gdb`, `gdbserver`, `strace`, `ltrace`, `valgrind`. Adds about 500M to the image. See the note below. |
 | `disasm` | Disassemblers for 16-, 32- and 64-bit x86: `ndisasm` and radare2 (`r2`, `rasm2`, `rabin2`). Adds about 55M to the image. |
 | `display` | A virtual screen for graphical programs (Xvfb), with screenshots and `xdotool`. Adds about 380M to the image. |
 | `node` | Node.js 26 (LTS) with `npm` and `npx`. `npm install -g` installs into `~/.npm-global`. Adds about 300M to the image. |
@@ -121,6 +122,12 @@ Anything bigger or more specialised is an optional pack, chosen per sandbox:
 
 The choice is remembered. Changing it on an existing sandbox takes effect at
 its next start, and the home directory is untouched.
+
+With the `debug` pack, start a program under the debugger (`gdb ./prog`,
+`strace ./prog`, `gdbserver :9999 ./prog`). Attaching to a process that is
+already running (`gdb -p`, `strace -p`) is refused on hosts where
+`kernel.yama.ptrace_scope` is 1, the usual default, because the sandbox has
+no capabilities.
 
 Wine creates `~/.wine` on first use, which takes about 1.3G, so a sandbox that
 uses it needs `--size 2G` or more.
