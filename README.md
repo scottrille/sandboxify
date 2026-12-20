@@ -114,6 +114,7 @@ Anything bigger or more specialised is an optional pack, chosen per sandbox:
 | Pack | Contents |
 |---|---|
 | `bintools` | binutils (`objdump`, `readelf`, `strings`, `nm`), `xxd`, `hexdump`, `hexedit` |
+| `browser` | Headless Chromium and Firefox with Playwright (`playwright`, `@playwright/test`), for testing web pages and browser code. Uses the `node` pack, which is added for you. Adds about 2.3G to the image. See the note below. |
 | `debug` | C compiler and debuggers: `gcc`, `make`, `gdb`, `gdbserver`, `strace`, `ltrace`, `valgrind`. Adds about 500M to the image. See the note below. |
 | `disasm` | Disassemblers for 16-, 32- and 64-bit x86: `ndisasm` and radare2 (`r2`, `rasm2`, `rabin2`). Adds about 55M to the image. |
 | `display` | A virtual screen for graphical programs (Xvfb), with screenshots and `xdotool`. Adds about 380M to the image. |
@@ -122,6 +123,19 @@ Anything bigger or more specialised is an optional pack, chosen per sandbox:
 
 The choice is remembered. Changing it on an existing sandbox takes effect at
 its next start, and the home directory is untouched.
+
+With the `browser` pack, `require('playwright')` and `playwright test` work
+from any folder, and `chromium` and `firefox` are commands too. A script
+that uses `import` does not see globally installed packages; link the package
+into the project first:
+
+```
+mkdir -p node_modules && ln -s /usr/local/lib/node_modules/playwright node_modules/
+```
+
+Chromium runs without its own process sandbox, which needs privileges a
+sandbox does not have. A `closed` sandbox reaches only pages it serves itself
+and the hosts in `SANDBOX_ALLOW`.
 
 With the `debug` pack, start a program under the debugger (`gdb ./prog`,
 `strace ./prog`, `gdbserver :9999 ./prog`). Attaching to a process that is
@@ -158,6 +172,16 @@ is built. Names use lowercase letters and digits only. A
 ```sh
 # description: network inspection tools
 apt-get install -y --no-install-recommends tcpdump nmap
+```
+
+A pack built on another names it in a `# requires: ...` comment
+(comma-separated). Required packs are added to the sandbox and built first;
+packs that require others are built after those that do not:
+
+```sh
+# description: TypeScript compiler
+# requires: node
+npm install -g typescript@5
 ```
 
 After editing a pack, stop and restart the sandboxes that use it. Their image
