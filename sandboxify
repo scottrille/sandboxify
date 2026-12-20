@@ -151,15 +151,31 @@ cmd_vars() {
 # that uses packs runs an image with those packs layered on the base image.
 
 # "wine, bintools" -> "bintools,wine" (checked, sorted, no duplicates)
+# A pack can name packs it is built on with a "# requires: a,b" comment.
+pack_requires() { sed -n 's/^# requires: //p' "$ROOT/image/packs/$1.sh" | tr ',' ' '; }
+
+# Adds a pack to PACKS, after the packs it requires.
+add_pack() {
+    local p=$1 r
+    [[ "$p" =~ ^[a-z0-9]+$ ]] && [ -f "$ROOT/image/packs/$p.sh" ] ||
+        die "unknown pack '$p' (see ./sandboxify packs)"
+    case ",$PACKS," in *",$p,"*) return ;; esac
+    for r in $(pack_requires "$p"); do add_pack "$r"; done
+    PACKS=${PACKS:+$PACKS,}$p
+}
+
+# Prints a pack list, with required packs added, in the order the packs are
+# built: those that require nothing by name, then the others by name. The
+# same set of packs always gives the same list, so images are shared.
 norm_packs() {
-    local p out=""
+    local p all PACKS=""
     [ "$1" != none ] || { echo ""; return; }
-    for p in $(tr ',' '\n' <<<"$1" | tr -d ' ' | sort -u); do
-        [[ "$p" =~ ^[a-z0-9]+$ ]] && [ -f "$ROOT/image/packs/$p.sh" ] ||
-            die "unknown pack '$p' (see ./sandboxify packs)"
-        out=${out:+$out,}$p
-    done
-    echo "$out"
+    for p in $(tr ',' '\n' <<<"$1" | tr -d ' ' | sort -u); do add_pack "$p"; done
+    all=$(tr ',' '\n' <<<"$PACKS" | sort)
+    PACKS=""
+    for p in $all; do [ -n "$(pack_requires "$p")" ] || add_pack "$p"; done
+    for p in $all; do add_pack "$p"; done
+    echo "$PACKS"
 }
 
 image_for() { if [ -n "$1" ]; then echo "${IMAGE%%:*}:with-${1//,/-}"; else echo "$IMAGE"; fi; }
