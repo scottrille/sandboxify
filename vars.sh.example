@@ -33,3 +33,11 @@
 #export CLAUDE_CODE_SUBAGENT_MODEL=$ANTHROPIC_MODEL
 #export CLAUDE_CODE_MAX_CONTEXT_TOKENS=32768    # the context the model is loaded with
 #export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
+
+# A default that one sandbox can replace. If this file defines a function
+# named vars_done, it is called after the sandbox's own vars.sh has been
+# sourced, so that file only needs the line:  MODEL=another-model
+#MODEL=model-name
+#vars_done() {
+#    export ANTHROPIC_MODEL=$MODEL
+#}

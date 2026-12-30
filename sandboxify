@@ -110,6 +110,12 @@ collect_vars() (
         [ -f "$_f" ] || continue
         . "$_f" >&2 || { echo "sandboxify: $_f failed" >&2; exit 1; }
     done
+    # vars.sh can leave work for after the sandbox's own file has been read:
+    # a function named vars_done. Defaults set as plain variables can then be
+    # replaced per sandbox before anything is computed from them.
+    if declare -F vars_done >/dev/null; then
+        vars_done >&2 || { echo "sandboxify: vars_done (from vars.sh) failed" >&2; exit 1; }
+    fi
     unset -f export
     printf '%s\n' "${SANDBOX_ALLOW:-}"
     _seen=" "

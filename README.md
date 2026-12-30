@@ -38,6 +38,24 @@ export ANTHROPIC_AUTH_TOKEN="$SERVER_API_KEY"   # from your shell, not stored he
 export ANTHROPIC_MODEL=model-name
 ```
 
+To set a default that one sandbox can replace, set a plain variable in
+`vars.sh` and do the exports in a function named `vars_done`. If `vars.sh`
+defines that function, it is called once, after the sandbox's own file has
+been sourced:
+
+```sh
+# vars.sh
+MODEL=model-name                  # the default
+vars_done() {
+    export ANTHROPIC_MODEL=$MODEL
+}
+```
+
+```sh
+# <name>/.sandboxify/vars.sh
+MODEL=another-model
+```
+
 `./sandboxify vars [<name>]` shows the allowed hosts and the variable names
 (not values) a sandbox would get. Changes apply at the sandbox's next start.
 
