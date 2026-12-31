@@ -11,7 +11,7 @@ DEF_SIZE=128M
 DEF_NET=closed
 DEF_MEM=2g
 MIN_BYTES=$((16 * 1024 * 1024))
-RESERVED=" sandboxify image build list ls stop rm cp packs vars help "
+RESERVED=" sandboxify image build list ls stop rm clone cp packs vars help "
 
 usage() {
     cat <<EOF
@@ -20,6 +20,7 @@ Usage:
   ./sandboxify list                            show all sandboxes
   ./sandboxify stop <name>                     stop a sandbox (its disk is kept)
   ./sandboxify rm <name>                       delete a sandbox and its disk
+  ./sandboxify clone <name> <new> [--reset]    copy a sandbox; --reset gives the copy a new, empty disk
   ./sandboxify cp <src> <dst>                  copy files; prefix the sandbox side with <name>:
   ./sandboxify packs                           show the optional packs
   ./sandboxify vars [<name>]                   show what vars.sh gives a sandbox (names only)
@@ -490,6 +491,67 @@ cmd_rm() {
     note "deleted '$1'"
 }
 
+# Copy a sandbox under a new name: its settings, its own pack.sh and vars.sh,
+# and its disk. With --reset the copy gets a new disk instead, filled the way
+# a new sandbox is: from the files in the original's folder, if it has any.
+cmd_clone() {
+    local reset="" src dst sbox dbox bytes have need
+    local -a names=()
+    while [ $# -gt 0 ]; do
+        case "$1" in
+        --reset) reset=1 ;;
+        -*) die "unknown option '$1' (usage: ./sandboxify clone <name> <new> [--reset])" ;;
+        *) names+=("$1") ;;
+        esac
+        shift
+    done
+    [ ${#names[@]} -eq 2 ] || die "usage: ./sandboxify clone <name> <new> [--reset]"
+    src=${names[0]} dst=${names[1]}
+    need_sandbox "$src"
+    check_name "$dst"
+    sbox=$(meta "$src") dbox=$(meta "$dst")
+    [ ! -e "$ROOT/$dst" ] && [ ! -L "$ROOT/$dst" ] || die "'$ROOT/$dst' already exists"
+    bytes=$(stat -c %s "$sbox/disk.img")
+    have=0
+    if [ -n "$reset" ]; then
+        if [ -n "$(find "$ROOT/$src" -mindepth 1 -maxdepth 1 ! -name .sandboxify -print -quit)" ]; then
+            have=$(du -sb --exclude=.sandboxify "$ROOT/$src" | cut -f1)
+            need=$((have + have / 4 + 32 * 1024 * 1024))
+            [ "$bytes" -ge "$need" ] ||
+                die "'$src' holds $(numfmt --to=iec --suffix=B "$have") of files in its folder, too much for a new disk of the same size"
+        fi
+    elif is_running "$src"; then
+        die "'$src' is running, and a disk in use cannot be copied; stop it first (./sandboxify stop $src), or use --reset for a new disk"
+    fi
+
+    mkdir -p "$dbox"
+    if ! {
+        cp "$sbox/config" "$dbox/config" &&
+            { [ ! -f "$sbox/pack.sh" ] || cp -p "$sbox/pack.sh" "$dbox/pack.sh"; } &&
+            { [ ! -f "$sbox/vars.sh" ] || cp -p "$sbox/vars.sh" "$dbox/vars.sh"; } &&
+            if [ -n "$reset" ]; then
+                truncate -s "$bytes" "$dbox/disk.img" &&
+                    { [ "$have" -eq 0 ] ||
+                        { tar -C "$ROOT/$src" --exclude=./.sandboxify -cf - . | tar -C "$ROOT/$dst" -xf - &&
+                            : >"$dbox/import-pending"; }; }
+            else
+                note "copying the disk of '$src' ($(du -h "$sbox/disk.img" | cut -f1) in use)"
+                cp --sparse=always "$sbox/disk.img" "$dbox/disk.img"
+            fi &&
+            chmod 600 "$dbox/disk.img"
+    }; then
+        rm -rf "${ROOT:?}/$dst"
+        die "copying failed, so '$dst' was not created"
+    fi
+    if [ -n "$reset" ]; then
+        note "created '$dst' with the settings of '$src' and a new disk"
+        [ "$have" -eq 0 ] || note "the files copied to $ROOT/$dst go into the sandbox at ~/$dst when it first starts"
+    else
+        note "created '$dst' as a copy of '$src', disk included"
+    fi
+    note "start it with: ./sandboxify $dst"
+}
+
 cmd_cp() {
     [ $# -eq 2 ] || die "usage: ./sandboxify cp <src> <dst>   (one side as <name>:<path>)"
     local name="" arg
@@ -518,6 +580,7 @@ vars) cmd_vars "${2:-}" ;;
 list | ls) cmd_list ;;
 stop) cmd_stop "${2:-}" ;;
 rm) cmd_rm "${2:-}" ;;
+clone) shift; cmd_clone "$@" ;;
 cp) shift; cmd_cp "$@" ;;
 *) cmd_up "$@" ;;
 esac
