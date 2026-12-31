@@ -118,20 +118,29 @@ Anything bigger or more specialised is an optional pack, chosen per sandbox:
 | `debug` | C compiler and debuggers: `gcc`, `make`, `gdb`, `gdbserver`, `strace`, `ltrace`, `valgrind`. Adds about 500M to the image. See the note below. |
 | `disasm` | Disassemblers for 16-, 32- and 64-bit x86: `ndisasm` and radare2 (`r2`, `rasm2`, `rabin2`). Adds about 55M to the image. |
 | `display` | A virtual screen for graphical programs (Xvfb), with screenshots and `xdotool`. Adds about 380M to the image. |
-| `node` | Node.js 26 (LTS) with `npm` and `npx`. `npm install -g` installs into `~/.npm-global`. Adds about 300M to the image. |
+| `node` | Node.js 26 (LTS) with `npm` and `npx`, and a stock set of packages: `typescript`, `vite`, `react`, `react-dom`, `@vitejs/plugin-react`, `ws`, `fastify`, and the `@types` packages for them. Adds about 450M to the image. See the note below. |
 | `wine` | Wine 9 for 16-, 32- and 64-bit Windows programs. Console programs work on their own; graphical ones need `display` too. Adds about 2G to the image. |
 
 The choice is remembered. Changing it on an existing sandbox takes effect at
 its next start, and the home directory is untouched.
 
-With the `browser` pack, `require('playwright')` and `playwright test` work
-from any folder, and `chromium` and `firefox` are commands too. A script
-that uses `import` does not see globally installed packages; link the package
-into the project first:
+With the `node` pack, the stock packages are in the image, so a sandbox
+without internet access has them. `require()` finds them from any folder, and
+`tsc` and `vite` are commands. `import`, TypeScript and Vite look only in the
+project's own `node_modules`, so link the packages there first:
 
 ```
-mkdir -p node_modules && ln -s /usr/local/lib/node_modules/playwright node_modules/
+nodelink                     link all of them into ./node_modules
+nodelink react react-dom     link only these
+nodelink -l                  list them
 ```
+
+`npm install -g` in a sandbox installs into `~/.npm-global`, and needs
+`--net open`.
+
+With the `browser` pack, `require('playwright')` and `playwright test` work
+from any folder, and `chromium` and `firefox` are commands too. For `import`,
+run `nodelink playwright` in the project.
 
 Chromium runs without its own process sandbox, which needs privileges a
 sandbox does not have. A `closed` sandbox reaches only pages it serves itself

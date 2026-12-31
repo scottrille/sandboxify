@@ -7,11 +7,10 @@ npm install -g playwright @playwright/test
 playwright install --with-deps chromium firefox
 rm -rf /root/.npm /root/.cache
 
-# Login shells find the browsers and the globally installed packages.
+# Login shells find the browsers; the node pack makes require() find the packages.
 cat > /etc/profile.d/browser.sh <<'PROFILE'
 export PLAYWRIGHT_BROWSERS_PATH=/opt/playwright
 export PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
-export NODE_PATH="/usr/local/lib/node_modules${NODE_PATH:+:$NODE_PATH}"
 PROFILE
 
 # "chromium" and "firefox" commands for use without Playwright. Chromium's
