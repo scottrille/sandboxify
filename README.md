@@ -131,7 +131,7 @@ Anything bigger or more specialised is an optional pack, chosen per sandbox:
 | `bintools` | binutils (`objdump`, `readelf`, `strings`, `nm`), `xxd`, `hexdump`, `hexedit` |
 | `browser` | Headless Chromium and Firefox with Playwright (`playwright`, `@playwright/test`), for testing web pages and browser code. Uses the `node` pack, which is added for you. Adds about 2.3G to the image. See the note below. |
 | `debug` | C compiler and debuggers: `gcc`, `make`, `gdb`, `gdbserver`, `strace`, `ltrace`, `valgrind`. Adds about 500M to the image. See the note below. |
-| `disasm` | Disassemblers for 16-, 32- and 64-bit x86: `ndisasm` and radare2 (`r2`, `rasm2`, `rabin2`). Adds about 55M to the image. |
+| `disasm` | Disassemblers for 16-, 32- and 64-bit x86, `ndisasm` and radare2 (`r2`, `rasm2`, `rabin2`), and Ghidra 12 with JDK 25 for decompiling. Adds about 1.9G to the image. See the note below. |
 | `display` | A virtual screen for graphical programs (Xvfb), with screenshots and `xdotool`. Adds about 380M to the image. |
 | `node` | Node.js 26 (LTS) with `npm` and `npx`, and a stock set of packages: `typescript`, `vite`, `react`, `react-dom`, `@vitejs/plugin-react`, `ws`, `fastify`, and the `@types` packages for them. Adds about 450M to the image. See the note below. |
 | `wine` | Wine 9 for 16-, 32- and 64-bit Windows programs. Console programs work on their own; graphical ones need `display` too. Adds about 2G to the image. |
@@ -160,6 +160,12 @@ run `nodelink playwright` in the project.
 Chromium runs without its own process sandbox, which needs privileges a
 sandbox does not have. A `closed` sandbox reaches only pages it serves itself
 and the hosts in `SANDBOX_ALLOW`.
+
+With the `disasm` pack, Ghidra is in `/opt/ghidra` and its command-line tool,
+`analyzeHeadless`, is on the path. It imports and analyses a program, and
+runs the scripts you give it for anything more, such as writing out
+decompiled code. Ghidra's graphical program is not usable: the pack has the
+headless JDK. Give a sandbox that runs Ghidra `--memory 4g` or more.
 
 With the `debug` pack, start a program under the debugger (`gdb ./prog`,
 `strace ./prog`, `gdbserver :9999 ./prog`). Attaching to a process that is
