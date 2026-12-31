@@ -53,6 +53,7 @@ configuration, or on the host.
 ./sandboxify list                            show all sandboxes
 ./sandboxify stop <name>                     stop a sandbox (its disk is kept)
 ./sandboxify rm <name>                       delete a sandbox and its disk
+./sandboxify clone <name> <new> [--reset]    copy a sandbox under a new name
 ./sandboxify cp <src> <dst>                  copy files; sandbox side is <name>:<path>
 ./sandboxify packs                           show the optional packs
 ./sandboxify vars [<name>]                   show what vars.sh gives a sandbox
@@ -98,6 +99,20 @@ use if it is not.
   `settings.json` and the status line script it points to). Edit those files
   to change the defaults for new sandboxes; existing ones keep their own
   copies.
+
+### Copying a sandbox
+
+`./sandboxify clone <name> <new>` makes a second sandbox with the same
+settings (disk size, network mode, memory, packs), the same `pack.sh` and
+`vars.sh` if the original has its own, and a copy of its disk. Stop the
+original first: a disk in use cannot be copied safely.
+
+With `--reset`, the copy gets a new disk instead of a copy, and the original
+can stay running. The new disk is filled the way a new sandbox's is: if the
+original's folder holds files, they are copied to the new folder and into the
+new sandbox at `~/<new>` when it first starts.
+
+The two sandboxes are independent afterwards.
 
 ## Tools and optional packs
 
