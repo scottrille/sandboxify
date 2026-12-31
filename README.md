@@ -152,12 +152,11 @@ Chromium runs without its own process sandbox, which needs privileges a
 sandbox does not have. A `closed` sandbox reaches only pages it serves itself
 and the hosts in `SANDBOX_ALLOW`.
 
-With the `disasm` pack, `ghidra-decompile <program> [out.c]` runs Ghidra's
-analysis and writes C-like pseudocode for every function to one file;
-`ghidra-decompile -h` says more. `analyzeHeadless` is Ghidra's own
-command-line tool, for scripted analysis. Ghidra's graphical program is not
-usable: the pack has the headless JDK. Give a sandbox that runs Ghidra
-`--memory 4g` or more, and room on its disk for the output.
+With the `disasm` pack, Ghidra is in `/opt/ghidra` and its command-line tool,
+`analyzeHeadless`, is on the path. It imports and analyses a program, and
+runs the scripts you give it for anything more, such as writing out
+decompiled code. Ghidra's graphical program is not usable: the pack has the
+headless JDK. Give a sandbox that runs Ghidra `--memory 4g` or more.
 
 With the `debug` pack, start a program under the debugger (`gdb ./prog`,
 `strace ./prog`, `gdbserver :9999 ./prog`). Attaching to a process that is
